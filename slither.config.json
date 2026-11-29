@@ -1,0 +1,4 @@
+{
+  "filter_paths": "(node_modules/|contracts/test/|test/)",
+  "exclude_dependencies": true
+}

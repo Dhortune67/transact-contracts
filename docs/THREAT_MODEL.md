@@ -1,0 +1,344 @@
+# Transact Smart Contracts — Threat Model & Audit Scope
+
+**Audience:** external security auditors and the Transact team.
+**Code:** this repository (source commit `2cbe796` of the Transact monorepo)
+**Date:** 29 November 2026 (Europe/London)
+**Scope:** the contracts that will be handed to an external auditor. This is the
+hardened post-MVP design for Base, with native ETH and standard ERC-20s (USDC).
+
+This document describes the architecture, non-negotiable legal and product
+invariants, trust boundaries, state machines, and the threats we designed
+against. It also summarises the Hardhat test suite and the Slither static
+analysis run performed on this tree.
+
+---
+
+## 1. System architecture and contract map
+
+Transact is a **non-custodial agreement protocol**. Agreements encode rules.
+They never hold or control money. Funds sit with a pluggable **custodian**
+(`ICustodian`) and are paid out as **claimable balances** that the recipient
+pulls with `withdraw`.
+
+```
+                    ┌──────────────────┐
+   client / tenant  │  TransactFactory │  indexes agreements; no funds; no owner
+                    │  (IAgreement     │  deploys ReviewQueue + thin deployers
+                    │   Registry)      │
+                    └────────┬─────────┘
+           createFreelance   │   createRental
+                    ┌────────┴─────────┐
+                    ▼                  ▼
+         ┌──────────────────┐  ┌─────────────────────┐
+         │ FreelanceEscrow  │  │  RentalAgreement    │
+         │ rules only       │  │  rent schedule +    │
+         │ IEscrowController│  │  UK TDP *trigger*   │
+         │ IReviewable      │  │  (never holds the   │
+         └────────┬─────────┘  │  tenancy deposit)   │
+                  │            └──────────┬──────────┘
+         open / deposit / payOut          │ collectAndCredit (rent)
+                  ▼                       ▼
+         ┌──────────────────────────────────────────┐
+         │ ICustodian  (MVP: MockCustodian)         │
+         │ held[] + claimable[token][account]       │
+         │ payOut / collectAndCredit credit only    │
+         │ recipient calls withdraw(token)          │
+         └──────────────────────────────────────────┘
+
+         FreelanceEscrow ──open / markTimedOut──► IReviewQueue (ReviewQueue)
+                                                reviewer.decide → resolveByReview
+```
+
+| Contract | Role |
+|---|---|
+| `ICustodian.sol` / `IEscrowController.sol` | Pluggable custody adapter. Production: licensed custodian / EMI adapter. MVP: `MockCustodian`. |
+| `IReviewQueue.sol` / `IReviewable.sol` / `IAgreementRegistry.sol` | Pluggable human / ADR backstop for disputes. |
+| `MockCustodian.sol` | Demo stand-in (`isLicensedProvider() == false`). Pull-payment ledger, SafeERC20, balance-delta checks, ERC-165. No owner, admin, sweep or rescue. |
+| `FreelanceEscrow.sol` | Rules of one freelance job. Instructs the custodian; never holds funds. |
+| `RentalAgreement.sol` | Fixed-term tenancy record, rent schedule, and TDP *compliance trigger*. Never holds the deposit or lingering rent. |
+| `PaymentHelper.sol` | Shared path: collect from payer, credit payee on the custodian. |
+| `ReviewQueue.sol` | On-chain queue. Independent reviewer may split an escalated case or note a timeout. ERC-165 + `ReentrancyGuard`. |
+| `TransactFactory.sol` | Creates and indexes agreements. No owner. Rejects accidental ETH. |
+| `FreelanceEscrowDeployer.sol` / `RentalAgreementDeployer.sol` | Thin, factory-only constructors so the factory stays under the 24KB runtime limit. |
+| `PaymentHelper.sol` | See above. |
+
+Factory function signatures (`createFreelanceEscrow`, `createRentalAgreement`)
+and the `summary()` structs are part of the frontend ABI and were kept stable.
+The factory injects the custodian into `RentalAgreement` without changing the
+create-function ABI.
+
+Interface detection: implementers of `ICustodian` and `IReviewQueue` **must**
+also implement ERC-165 and return true for `type(ICustodian).interfaceId` /
+`type(IReviewQueue).interfaceId` (the interface alone — do not XOR in
+`IERC165`, or `type(I).interfaceId` will not match). The factory and agreements
+call `supportsInterface` through a try/catch so a contract without ERC-165 is
+rejected as `UnsupportedInterface` rather than bubbling a random revert.
+
+---
+
+## 2. Non-custodial and legal-compliance invariants
+
+These are product and legal constraints, not just coding style.
+
+1. **Transact never holds funds.** `FreelanceEscrow`, `RentalAgreement`,
+   `ReviewQueue` and `TransactFactory` reject accidental ETH in `receive()` /
+   `fallback()` with `FundsNotAccepted`. Rent is credited on the custodian in
+   the same transaction as `payRent`. After any successful (or reverting)
+   `payRent`, the agreement's token balance is zero.
+
+2. **`RentalAgreement` never holds a tenancy deposit.** The deposit amount is
+   a record only. In England and Wales a landlord must protect a deposit in a
+   government-approved scheme (DPS, mydeposits or TDS) within **30 days** of
+   receiving it. This contract records the agreed amount, the start of the
+   clock (landlord's confirmed receipt date, otherwise the tenant's signature),
+   the deadline, the scheme and reference (with a late flag), prescribed
+   information, and the tenant's acknowledgement. It is a compliance *trigger
+   and record*, not a custody venue. Deposit return is handled by the scheme.
+
+3. **Dispute timeout always refunds the payer and opens or marks a ReviewQueue
+   case.** "No referee" is never a terminal state that traps funds. After the
+   dispute window (or the 30-day `REVIEW_WINDOW` on an escalated case) anyone
+   may call `settleByTimeout`: the client is credited, and a `PostTimeout` case
+   is opened or the escalated case is marked `TimedOut` for manual follow-up
+   only.
+
+4. **No owner or admin backdoor** in escrow, rental, factory, review queue or
+   the mock custodian. There is no upgrade, sweep, rescue, `setAdmin` or
+   `transferOwnership`. The only `withdraw` in the system is the *user*
+   claim-function on the custodian.
+
+5. **Payouts cannot be used as a DoS lever.** `payOut` and `collectAndCredit`
+   never push tokens. A reverting smart-contract wallet or a USDC-blocklisted
+   recipient can only fail their own later `withdraw`; they cannot block the
+   counterparty, a split, a timeout refund, or a rent payment being recorded.
+
+---
+
+## 3. Roles, actors and trust boundaries
+
+| Actor | Trust assumption | Powers |
+|---|---|---|
+| **Client / payer** | Untrusted | Funds the escrow (exact amount, once), cancels before accept, releases, refunds after deadline, raises/withdraws disputes, proposes/accepts settlements, escalates. |
+| **Freelancer / payee** | Untrusted | Accepts, marks delivered, claims after review, same dispute rights as the client except release/refund/cancel. |
+| **Optional arbiter** | Semi-trusted if set | May split a live dispute *within the window* between the two named parties only. May not be the client or freelancer. `address(0)` means none. |
+| **Reviewer** | Semi-trusted, independent of Transact | May `decide` an Open escalated case (split between the two parties, via `resolveByReview`) or `recordFollowUp` on a timed-out case (no money). Cannot pay a third party. |
+| **Custodian** | **Trusted for solvency and honesty of credits.** A malicious or insolvent custodian can freeze or mis-attribute funds. This interface cannot be instructed to pay anyone other than the escrow's payer or payee. Production adapters must be a licensed custodian/EMI (or equivalent). The mock is not licensed and is not for real money. | Holds principal, credits claimable balances, honours `withdraw`. |
+| **Factory / agreements / queue** | Untrusted as a custody venue (they cannot hold funds). Trusted as rule engines once deployed. | Encode state transitions. No admin key. |
+| **Token** | MVP assumes **standard ERC-20 behaviour** (USDC on Base) or native ETH (`address(0)`). Fee-on-transfer and rebasing tokens are rejected. A malicious ERC-20 can still grief a payer (approve + fail) but cannot make the agreement mis-account a successful deposit. | — |
+| **Miner / sequencer** | Can order transactions and bias `block.timestamp` by a small amount. | Cannot skip a one-hour-or-longer window in a single block. |
+
+Trust boundary of note: **replacing `MockCustodian` with a production adapter
+does not require rewriting agreement logic.** It is a factory-constructor
+change (plus the adapter itself). The same is true of `IReviewQueue`.
+
+---
+
+## 4. State machines and accounting invariants
+
+### 4.1 FreelanceEscrow
+
+```
+AwaitingDeposit ─onFunded─► Funded ─accept─► Accepted ─markDelivered─► Delivered
+       │                     │                  │                         │
+     cancel                cancel             release                   release
+       │                     │                  │                    claimAfterReview
+       ▼                     ▼                  ▼                         ▼
+   Cancelled             Cancelled           Released                  Released
+                         (client credited)
+                                                Accepted/Funded past deadline
+                                                       │ refundAfterDeadline
+                                                       ▼ Refunded (client)
+
+Accepted / Delivered ─raiseDispute─► Disputed ┬─withdrawDispute─► prior status
+                                              ├─propose + acceptSettlement ─► Resolved (split credited)
+                                              ├─resolveDispute (arbiter, in window) ─► Resolved
+                                              ├─escalate (in window) ─► Escalated
+                                              │         ├─reviewQueue.decide ─► Resolved
+                                              │         └─settleByTimeout after REVIEW_WINDOW
+                                              │              ─► TimedOut, payer credited, case marked
+                                              └─settleByTimeout after disputeWindow
+                                                   ─► TimedOut, payer credited, PostTimeout case opened
+```
+
+Bounds (constructor-enforced):
+
+- Parties non-zero and distinct; arbiter, if set, distinct from both.
+- `amount > 0`.
+- `deadline` in `(now, now + 730 days]`.
+- `reviewPeriod` in `[1 hours, 90 days]`.
+- `disputeWindow` in `[1 hours, 180 days]`.
+- `REVIEW_WINDOW = 30 days` (escalated cases).
+- `title` ≤ 128 bytes.
+
+`onFunded` is callable only by the bound custodian, only once, only from
+`AwaitingDeposit`, only before the deadline, and only if
+`custodian.held(this) == amount`.
+
+### 4.2 RentalAgreement
+
+```
+AwaitingSignature ─sign─► Active ─endAgreement after termEnd─► Ended
+        │
+      cancel ─► Cancelled
+```
+
+Protection state (view-only, off the 30-day clock):
+`NotRequired` (deposit amount 0) / `NotStarted` / `Pending` / `DueSoon`
+(day 23 of 30) / `Overdue` / `Protected` / `ProtectedLate`.
+
+Rent: `payRent` increments `paymentsMade` then credits the landlord on the
+custodian. The landlord later `withdraw`s. Schedule bounds: period
+`[1 day, 365 days]`, `numPayments` in `[1, 120]`, `firstDueDate` in
+`(now, now + 730 days]`.
+
+### 4.3 Custodian accounting
+
+For each token `T` (including `T = address(0)` for ETH):
+
+```
+balanceOf(custodian, T)  >=  Σ held(controller)[T]  +  Σ claimable[T][account]
+```
+
+- `deposit` pulls the exact principal (balance-delta checked for ERC-20;
+  `msg.value` checked for ETH) and sets `held = amount`.
+- `payOut` moves `held → claimable[token][to]` for `to ∈ {payer, payee}` only.
+  Zero is a no-op. No external transfer.
+- `collectAndCredit` pulls from `msg.sender` and credits `claimable`.
+- `withdraw` zeros the caller's claimable **before** the transfer (CEI). A
+  failed transfer reverts and restores the credit. A reentrant `withdraw`
+  sees a zero balance (`NothingToWithdraw`).
+
+Agreements, the factory and the review queue always have a zero ETH and
+ERC-20 balance after any successful transaction.
+
+---
+
+## 5. Threat matrix and mitigations
+
+| Threat | Path | Mitigation |
+|---|---|---|
+| **Reentrancy** | `withdraw` sends ETH/ERC-20; `decide` calls `resolveByReview`; `payRent` talks to the token and custodian; `deposit` callbacks `onFunded`. | Checks-Effects-Interactions. `ReentrancyGuard` on custodian mutating paths, escrow payouts, `ReviewQueue.decide`, and `payRent`. Claimable is zeroed before the external transfer. Adversarial test: `ReentrantWithdrawer` cannot drain twice. |
+| **Recipient DoS (reverting ETH wallet)** | A payee whose `receive` reverts used to brick `_split`, refunds and timeouts under push-payments. | Pull-payments. `_split` / timeout / release only *credit*. The other party withdraws freely. Test: `RevertingReceiver`. |
+| **USDC blocklist / reverting ERC-20 transfer** | A blocklisted freelancer would revert a push `safeTransfer`, freezing the client's share. | Same pull model. Test: `BlocklistToken`. |
+| **Fee-on-transfer / rebasing tokens** | A deposit that arrives short would under-account `held` or credit rent that was never fully received. | `SafeERC20` everywhere. Exact `balanceOf` delta on `deposit` / `collectAndCredit` / the payment helper's pull. Custom error `FeeOnTransferToken` (custodian) or `WrongAmount` (helper). MVP does not support these tokens. Tests cover deposit and rent. |
+| **Unauthorized `onFunded` / `resolve` / `timeout`** | A stranger marks an escrow funded, or a reviewer calls `resolveByReview` directly, or timeout is invoked early. | `onFunded` only from the bound custodian, once, from `AwaitingDeposit`, with `held == amount`. `resolveByReview` only from the bound queue. `settleByTimeout` only in `Disputed` / `Escalated` after the window. Tests include a `RogueCustodian`. |
+| **Front-running a settlement** | Proposer changes `settlementToFreelancer` in the same block as `acceptSettlement`. | `acceptSettlement(expected)` requires the accepted amount to match. |
+| **Timestamp manipulation** | Sequencer / miner nudges `block.timestamp`. | All windows have a **minimum of 1 hour** (review, dispute) or 1 day (rent period) or 30 days (`REVIEW_WINDOW` / TDP). A ~15s bias cannot skip a window. Deadlines cannot be in the past or more than 730 days out. |
+| **Malicious custodian** | Freezes withdrawals, credits the wrong party, becomes insolvent. | Trusted role, declared in NatSpec. Interface still refuses `payOut` to anyone but payer/payee, and only the controller can `payOut`. Mitigation in production is a licensed provider, not the mock. Agreements cannot "rescue" funds (they never held them). |
+| **Malicious / captured arbiter or reviewer** | Biased split. | Can only split between the two named parties. Parties can still settle or, before the window ends, escalate. After the window the default is **payer refund + manual follow-up**, not a silent win for the referee. No admin override. |
+| **Griefing** | Open many agreements, escalate to clog the queue, giant titles/notes, 0-second windows, past deadlines. | Title ≤ 128 bytes, scheme ref ≤ 64, notes ≤ 512, bounded windows and payment counts, non-zero amounts, distinct parties. Queue cases are append-only and cheap to ignore. Timeout is permissionless. |
+| **Factory / agreement used as a wallet** | User sends ETH to the wrong address. | `FundsNotAccepted` on `receive`/`fallback`. No sweep (by design: nothing should be there). ERC-20 dust sent directly to an agreement would be stuck — users must not send tokens to agreements; deposits go to the custodian, rent is pulled via `payRent`. |
+| **Unregistered agreement opening a review case** | A rogue contract calls `ReviewQueue.open`. | `onlyAgreement` consults the factory's `isAgreement` mapping, set only in `_record` after a real deploy. |
+| **Deployer misuse** | Someone calls `FreelanceEscrowDeployer.deploy` directly, bypassing the index. | Deployers record `factory = msg.sender` in the constructor and revert `NotFactory` otherwise. Unindexed agreements cannot open review cases. |
+| **IERC165 false negative / unexpected revert** | Checking `supportsInterface` on a contract whose `fallback` reverts (e.g. our own factory). | try/catch: any revert is treated as "not supported" → `UnsupportedInterface`. |
+| **Code-size / undeployable factory** | Embedding both agreement constructors in the factory runtime exceeded 24KB. | Split into factory-only deployer contracts. All runtimes are under the Spurious Dragon limit (factory ~3.6KB; deployers ~12–13KB; agreements ~9–10KB). |
+
+---
+
+## 6. MVP scope and assumptions
+
+- **Chain:** Base (and Base Sepolia for the current live demo). Solidity 0.8.24,
+  `viaIR`, optimizer 200 runs, EVM Paris.
+- **Assets:** native ETH (`address(0)`) and standard ERC-20s with 1:1 transfer
+  semantics, typified by USDC. No fee-on-transfer, rebasing, or ERC-777
+  hooks as a supported feature (hooks, if present, must not break the
+  balance-delta check; a failing hook reverts the deposit).
+- **Custodian:** `MockCustodian` is a **demo stand-in**, not a licensed
+  provider, and not for real money. A production cutover replaces it with an
+  adapter; agreement code is not rewritten.
+- **Reviewer:** a demo account on test networks; production is an independent
+  ADR / arbitration partner implementing `IReviewQueue`.
+- **Demo TDP period:** a factory constructed with `demoMode = true` may allow
+  a shortened protection period in `[60 seconds, 30 days)` so reminder states
+  can be shown on test networks. `demoMode = false` (or a 0 / 30-day input)
+  always records the statutory 30 days.
+- **This audit hardening does not redeploy to Base Sepolia.** The live demo
+  continues to use the previously deployed addresses until a deliberate
+  cutover. After cutover the UI must prompt recipients to call
+  `custodian.withdraw(token)` (new ABI methods; existing `summary()` and
+  factory signatures are unchanged).
+- **Not in scope:** a production licensed-custodian adapter, L2 canonical
+  bridge risk, official USDC contract risk, off-chain KYC/AML, the frontend
+  wallet stack, and upgradeability (there is none).
+
+---
+
+## 7. Test coverage summary
+
+Framework: Hardhat 2 + Chai + `@nomicfoundation/hardhat-toolbox` network helpers.
+Command: `npx hardhat test` in `contracts/`.
+
+**Result: 63 passing, 0 failing.**
+
+| Suite | What it covers |
+|---|---|
+| `Custodian.test.js` | Non-custody (agreements/factory/queue hold 0; custodian holds the fee); no admin/sweep/rescue; only the mock exposes user `withdraw`; exact-amount, once, payer-only deposits; controller- and recipient-restricted `payOut`. |
+| `FreelanceEscrow.test.js` | Happy path, access control, cancel/refund/claim, ERC-20, `summary()`, the full dispute machine (withdraw, settlement, referee, escalation, reviewer decide, default timeout to payer + queue follow-up) with **credit-then-withdraw** assertions. |
+| `RentalAgreement.test.js` | No deposit custody, 30-day clock and reminder states, late flags, prescribed info, demo vs statutory period, rent schedule, wrong amount, ERC-20 rent, `summary()`. |
+| `Adversarial.test.js` | Reverting ETH recipient cannot block a split; USDC-style blocklist cannot trap the other party; fee-on-transfer rejected on deposit and on rent; reentrant `withdraw` cannot double-spend; unauthorized `onFunded` / `resolveByReview` / early timeout; constructor bounds (deadlines, windows, title, distinct parties, EIP-165); accidental ETH rejected; factory rejects a non-`ICustodian`. |
+| `Invariant.test.js` | 8 randomised ETH + 4 randomised ERC-20 state-machine sequences (30 steps each). After every step: agreements/factory/queue hold 0; `custodian balance == held + claimable`; `held + claimable + withdrawn == funded`; terminal states have `held == 0`; a second `withdraw` reverts `NothingToWithdraw`. Plus a rent-instalment conservation check. |
+
+---
+
+## 8. Slither static analysis summary
+
+- Tool: `slither-analyzer` 0.11.6, run from a local Python venv.
+- Command: `slither .` in `contracts/` with `slither.config.json`
+  (`filter_paths` excludes `node_modules/`, `contracts/test/` and `test/`;
+  `exclude_dependencies` is on so OpenZeppelin is not scored as ours).
+- **No High findings.**
+- **No Medium findings that required a code change.** Several Medium-classified
+  detectors fire as *false positives* or *intentional design* and are either
+  annotated in source or listed below.
+
+### 8.1 Findings addressed in code or classified as false positives
+
+| Detector | Where | Disposition |
+|---|---|---|
+| `locked-ether` (Medium) | `FreelanceEscrow`, `RentalAgreement`, `ReviewQueue`, `TransactFactory` | **False positive.** `receive` / `fallback` are payable only so they can revert with the custom error `FundsNotAccepted`; they never accept ETH, and there is no withdrawal function because nothing is held. Annotated `slither-disable-next-line locked-ether`. |
+| `reentrancy-balance` (Medium) | `PaymentHelper._collectTo` | **Safe.** Called only from `RentalAgreement.payRent`, which is `nonReentrant`. The post-call `balanceOf == before` check is a *residual-funds assertion*, not a stale-balance authorization. A revert unwinds the pull. Annotated with justification. |
+| `missing-zero-check` (Low) | `token = _token` in both agreement constructors | **Intentional.** `address(0)` is the MVP native-ETH sentinel. A zero-check would reject ETH. Commented in source. |
+| `incorrect-equality` (Medium/Low) | `RentalAgreement.protectionDeadline` / `reminderFrom` (`start == 0`, `t == 0`) | **Intentional sentinel** meaning "the protection clock has not started". Not a token-balance comparison. |
+
+### 8.2 Remaining informational / optimization items (accepted)
+
+| Detector | Why it is safe / intentional |
+|---|---|
+| `reentrancy-benign` on `TransactFactory.create*` | The external call is to a factory-owned deployer that only does `new Agreement(...)`. `_record` then indexes the returned address. A reentrant create would at worst register two genuine agreements. No funds sit in the factory. |
+| `reentrancy-benign` on `FreelanceEscrow.settleByTimeout` writing `reviewCaseId` | Status is already set to `TimedOut` and the payer is already credited before `reviewQueue.open`. A reentrant `settleByTimeout` reverts `BadStatus`. The case id can only come from the queue. |
+| `reentrancy-events` on factory creates | `AgreementCreated` is emitted after deploy, which is the desired order (the address must exist). |
+| `timestamp` on all deadline / window / TDP comparisons | By design. Minimum windows are 1 hour or longer; `REVIEW_WINDOW` and the statutory TDP period are 30 days. Sequencer timestamp bias cannot skip them. |
+| `low-level-calls` in `MockCustodian.withdraw` | Required to send ETH. Success is checked; failure reverts `TransferFailed` and restores the claimable balance. |
+| `cyclomatic-complexity` on `FreelanceEscrow.constructor` | Constructor validation of many independent bounds. Prefer explicit checks over a compacted helper. |
+| `naming-convention` (`recordProtection`'s `_scheme`) | Leading underscore on a parameter; readability only, no security impact. |
+
+---
+
+## 9. What we are asking the auditor to focus on
+
+1. The pull-payment ledger in `MockCustodian` (and the `ICustodian` contract
+   that a production adapter must honour): can funds be locked, overpaid,
+   double-spent, or credited to a third party?
+2. That a malicious or incompatible *recipient* can never block a
+   counterparty or a timeout.
+3. That `onFunded`, `payOut`, `resolveByReview`, `decide` and `settleByTimeout`
+   cannot be abused to skip states or drain an escrow.
+4. That the TDP path cannot be misread as deposit custody, and that rent
+   cannot remain in `RentalAgreement`.
+5. That the pluggable interfaces (`ICustodian`, `IReviewQueue`) plus ERC-165
+   are sufficient for a licensed custodian / ADR partner to be substituted
+   without a core rewrite, and that the trust assumptions are honestly stated.
+6. Residual risk of a **malicious or insolvent custodian** — this is accepted
+   and must be discharged operationally, not by agreement-layer admin keys
+   (which we deliberately do not have).
+
+---
+
+## 10. Out of scope for this audit package
+
+- The live Base Sepolia deployment (pre-hardening, push-payment). A future
+  cutover will deploy this tree and update `frontend/src/generated/deployments.json`.
+- The frontend, WalletConnect, and hosting.
+- A production licensed-custodian or ADR adapter (interfaces only).
+- Formal verification (invariants are currently tested by a randomised
+  state-machine suite, not a spec language).
