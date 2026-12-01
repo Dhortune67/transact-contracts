@@ -8,7 +8,12 @@
     "compile": "hardhat compile",
     "node": "hardhat node",
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
-    "deploy:baseSepolia": "hardhat run scripts/deploy.js --network baseSepolia"
+    "deploy:baseSepolia": "hardhat run scripts/deploy.js --network baseSepolia",
+    "deploy:arbitrumSepolia": "hardhat run scripts/deploy.js --network arbitrumSepolia",
+    "deploy:opSepolia": "hardhat run scripts/deploy.js --network opSepolia",
+    "deploy:worldSepolia": "hardhat run scripts/deploy.js --network worldSepolia",
+    "status": "node scripts/status.js",
+    "deploy:testnets": "node scripts/status.js --deploy"
   },
   "keywords": [],
   "author": "",
