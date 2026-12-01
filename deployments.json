@@ -1,4 +1,15 @@
 {
+  "4801": {
+    "chainId": 4801,
+    "factory": "0x0811719b9a7cB74274d5f342E11fbe8debD0b400",
+    "custodian": "0x8ABa43E59cD7e84728Ee47cF902C2Ecc6ac52691",
+    "reviewQueue": "0x8083368b8A20739f3f41a19897Ba2f8Fa8c999AF",
+    "testUsdc": "0xf8615D641172E74EE0a754C9932e55DEb27772E3",
+    "reviewer": "0x1943b3A34B4880607720Ae9E634D0f5cEd13bD0e",
+    "freelanceDeployer": "0x409108bc9cA214314774cF68EfAEe2D0191f78e1",
+    "rentalDeployer": "0xF82534CaeE5d54B332FF30e0eB71c5607Cf35372",
+    "deployedAt": "2026-12-01T20:09:32.439Z"
+  },
   "84532": {
     "chainId": 84532,
     "factory": "0xAcC054ec2cf2d549fb5EeCc814d99644E02f90B8",
