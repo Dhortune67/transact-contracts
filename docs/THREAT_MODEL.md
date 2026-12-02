@@ -87,9 +87,17 @@ These are product and legal constraints, not just coding style.
    `payRent`, the agreement's token balance is zero.
 
 2. **`RentalAgreement` never holds a tenancy deposit.** The deposit amount is
-   a record only. In England and Wales a landlord must protect a deposit in a
+   a record only. In England, a landlord must protect a tenancy deposit in a
    government-approved scheme (DPS, mydeposits or TDS) within **30 days** of
-   receiving it. This contract records the agreed amount, the start of the
+   receiving it if the tenancy is an assured periodic tenancy (assured periodic
+   tenancies replaced assured shorthold tenancies on 1 May 2026). In Wales, a
+   landlord under an occupation contract has up to **30 days** to protect the
+   deposit in a government-approved scheme and provide the required information.
+   The same three schemes are available in England and Wales. Sources:
+   [GOV.UK, Tenancy deposit protection](https://www.gov.uk/tenancy-deposit-protection);
+   [GOV.UK, Private renting: Deposits](https://www.gov.uk/private-renting/deposits);
+   [GOV.WALES, Deposits: guidance for tenants](https://www.gov.wales/deposits-guidance-tenants).
+   This contract records the agreed amount, the start of the
    clock (landlord's confirmed receipt date, otherwise the tenant's signature),
    the deadline, the scheme and reference (with a late flag), prescribed
    information, and the tenant's acknowledgement. It is a compliance *trigger

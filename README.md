@@ -2,7 +2,7 @@
 
 Non-custodial **pull-payment escrow** and **UK rental Tenancy Deposit Protection (TDP) compliance trigger**, written once for the EVM and deployable to any EVM L2.
 
-Agreements (`FreelanceEscrow`, `RentalAgreement`) never hold user funds. Payouts sit behind a pluggable `ICustodian` adapter and are credited to a `claimable[token][account]` ledger that recipients withdraw themselves. There are no admin or pause keys in the escrow contracts. Unresolved disputes time out to a payer refund credit plus an on-chain `ReviewQueue` record. The rental flow records the statutory 30-day UK TDP duty (DPS / mydeposits / TDS) without ever taking custody of a tenancy deposit.
+Agreements (`FreelanceEscrow`, `RentalAgreement`) never hold user funds. Payouts sit behind a pluggable `ICustodian` adapter and are credited to a `claimable[token][account]` ledger that recipients withdraw themselves. There are no admin or pause keys in the escrow contracts. Unresolved disputes time out to a payer refund credit plus an on-chain `ReviewQueue` record. The rental flow records the statutory 30-day tenancy deposit protection duty in England (for assured periodic tenancies, which replaced assured shorthold tenancies on 1 May 2026) and in Wales (for occupation contracts), using the approved schemes (DPS / mydeposits / TDS), without ever taking custody of a tenancy deposit. Sources: [GOV.UK, Tenancy deposit protection](https://www.gov.uk/tenancy-deposit-protection); [GOV.UK, Private renting: Deposits](https://www.gov.uk/private-renting/deposits); [GOV.WALES, Deposits: guidance for tenants](https://www.gov.wales/deposits-guidance-tenants).
 
 ## Supported Networks
 
