@@ -1,7 +1,7 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const { time, loadFixture } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
-const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit } = require("./helpers");
+const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit, netOf } = require("./helpers");
 
 const S = { AwaitingDeposit: 0, Funded: 1, Accepted: 2, Delivered: 3, Disputed: 4, Escalated: 5, Released: 6, Refunded: 7, Resolved: 8, Cancelled: 9, TimedOut: 10 };
 
@@ -24,7 +24,7 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
     await escrow.connect(s.client).proposeSettlement(toF);
     await receiver.call(await escrow.getAddress(), iface.encodeFunctionData("acceptSettlement", [toF]));
     expect(await escrow.status()).to.equal(S.Resolved);
-    expect(await s.custodian.claimable(await receiver.getAddress(), ETH)).to.equal(toF);
+    expect(await s.custodian.claimable(await receiver.getAddress(), ETH)).to.equal(netOf(toF));
     expect(await s.custodian.claimable(s.client.address, ETH)).to.equal(e.amount - toF);
     // Recipient cannot take the ETH while it rejects transfers...
     await expect(receiver.withdraw(ETH)).to.be.revertedWithCustomError(s.custodian, "TransferFailed");
@@ -32,7 +32,7 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
     await withdrawCredit(s.custodian, s.client, e.amount - toF);
     // Once the wallet can receive, it can still claim its credit later.
     await receiver.setReject(false);
-    await expect(receiver.withdraw(ETH)).to.changeEtherBalances([s.custodian, receiver], [-toF, toF]);
+    await expect(receiver.withdraw(ETH)).to.changeEtherBalances([s.custodian, receiver], [-netOf(toF), netOf(toF)]);
   });
 
   it("a USDC-style blocklist cannot trap the unblocked party's credit", async function () {
@@ -58,7 +58,7 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
     await expect(s.custodian.connect(s.freelancer).withdraw(await token.getAddress())).to.be.reverted;
     await withdrawCredit(s.custodian, s.client, amount - toF, await token.getAddress(), token);
     await token.setBlocked(s.freelancer.address, false);
-    await withdrawCredit(s.custodian, s.freelancer, toF, await token.getAddress(), token);
+    await withdrawCredit(s.custodian, s.freelancer, netOf(toF), await token.getAddress(), token);
   });
 
   it("rejects fee-on-transfer tokens on deposit with FeeOnTransferToken", async function () {
@@ -107,10 +107,11 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
     await attacker.call(addr, iface.encodeFunctionData("accept"));
     await attacker.call(addr, iface.encodeFunctionData("markDelivered"));
     await e.escrow.connect(s.client).release();
-    expect(await s.custodian.claimable(await attacker.getAddress(), ETH)).to.equal(e.amount);
+    const net = netOf(e.amount);
+    expect(await s.custodian.claimable(await attacker.getAddress(), ETH)).to.equal(net);
     await attacker.setAttack(true);
     // The inner reentrant withdraw is a no-op (claimable already zeroed). The outer call pays once.
-    await expect(attacker.withdraw()).to.changeEtherBalances([s.custodian, attacker], [-e.amount, e.amount]);
+    await expect(attacker.withdraw()).to.changeEtherBalances([s.custodian, attacker], [-net, net]);
     expect(await attacker.reenterCount()).to.equal(1);
     expect(await s.custodian.claimable(await attacker.getAddress(), ETH)).to.equal(0n);
     await expect(attacker.withdraw()).to.be.revertedWithCustomError(s.custodian, "NothingToWithdraw");
@@ -145,26 +146,26 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
     const rp = 3 * DAY;
     const dw = 14 * DAY;
     await expect(
-      F.deploy(Z, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x", c, q)
+      F.deploy(Z, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x", c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "ZeroAddress");
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, s.freelancer.address, Z, 1, now + DAY, rp, dw, "x", c, q)
+      F.deploy(s.client.address, s.freelancer.address, s.freelancer.address, Z, 1, now + DAY, rp, dw, "x", c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "InvalidArbiter");
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + 731 * DAY, rp, dw, "x", c, q)
+      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + 731 * DAY, rp, dw, "x", c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "DeadlineTooFar");
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, 91 * DAY, dw, "x", c, q)
+      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, 91 * DAY, dw, "x", c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "ReviewPeriodOutOfBounds");
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, 181 * DAY, "x", c, q)
+      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, 181 * DAY, "x", c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "DisputeWindowOutOfBounds");
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x".repeat(129), c, q)
+      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x".repeat(129), c, q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "TitleTooLong");
     // A contract that does not implement ICustodian / IReviewQueue is rejected.
     await expect(
-      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x", await s.factory.getAddress(), q)
+      F.deploy(s.client.address, s.freelancer.address, Z, Z, 1, now + DAY, rp, dw, "x", await s.factory.getAddress(), q, s.treasury.address)
     ).to.be.revertedWithCustomError(F, "UnsupportedInterface");
   });
 
@@ -212,8 +213,8 @@ describe("Adversarial: pull-payments, token safety, access, bounds", function ()
   it("factory rejects a custodian that does not implement ERC-165 ICustodian", async function () {
     const s = await loadFixture(stack);
     const F = await ethers.getContractFactory("TransactFactory");
-    await expect(F.deploy(s.factory, s.reviewer.address, true)).to.be.revertedWithCustomError(F, "UnsupportedInterface");
-    await expect(F.deploy(ethers.ZeroAddress, s.reviewer.address, true)).to.be.revertedWithCustomError(F, "ZeroAddress");
+    await expect(F.deploy(s.factory, s.reviewer.address, s.treasury.address, true)).to.be.revertedWithCustomError(F, "UnsupportedInterface");
+    await expect(F.deploy(ethers.ZeroAddress, s.reviewer.address, s.treasury.address, true)).to.be.revertedWithCustomError(F, "ZeroAddress");
   });
 
   it("EIP-165 advertises ICustodian and IReviewQueue", async function () {

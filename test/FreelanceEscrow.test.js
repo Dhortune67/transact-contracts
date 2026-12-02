@@ -1,7 +1,7 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const { time, loadFixture } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
-const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit } = require("./helpers");
+const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit, feeOf, netOf } = require("./helpers");
 
 const S = { AwaitingDeposit: 0, Funded: 1, Accepted: 2, Delivered: 3, Disputed: 4, Escalated: 5, Released: 6, Refunded: 7, Resolved: 8, Cancelled: 9, TimedOut: 10 };
 
@@ -37,12 +37,12 @@ describe("FreelanceEscrow", function () {
   });
 
   it("rejects bad constructor params", async function () {
-    const { client, freelancer, custodian, queue } = await loadFixture(native);
+    const { client, freelancer, custodian, queue, treasury } = await loadFixture(native);
     const F = await ethers.getContractFactory("FreelanceEscrow");
     const now = await time.latest();
     const Z = ethers.ZeroAddress;
     const c = await custodian.getAddress(), q = await queue.getAddress();
-    const mk = (cl, fr, ar, amt, dl, rp, dw) => F.deploy(cl, fr, ar, Z, amt, dl, rp, dw, "x", c, q);
+    const mk = (cl, fr, ar, amt, dl, rp, dw) => F.deploy(cl, fr, ar, Z, amt, dl, rp, dw, "x", c, q, treasury.address);
     const rp = 3 * DAY, dw = DAY;
     await expect(mk(client.address, client.address, Z, 1, now + DAY, rp, dw)).to.be.revertedWithCustomError(F, "SameParty");
     await expect(mk(client.address, freelancer.address, Z, 0, now + DAY, rp, dw)).to.be.revertedWithCustomError(F, "ZeroAmount");
@@ -60,7 +60,8 @@ describe("FreelanceEscrow", function () {
     await escrow.connect(freelancer).accept();
     await escrow.connect(freelancer).markDelivered();
     await escrow.connect(client).release();
-    await withdrawCredit(custodian, freelancer, amount);
+    await withdrawCredit(custodian, freelancer, netOf(amount));
+    await withdrawCredit(custodian, f.treasury, feeOf(amount));
     expect(await escrow.status()).to.equal(S.Released);
     expect(await custodian.held(await escrow.getAddress())).to.equal(0);
   });
@@ -119,7 +120,8 @@ describe("FreelanceEscrow", function () {
     await expect(escrow.connect(freelancer).claimAfterReview()).to.be.revertedWithCustomError(escrow, "TooEarly");
     await time.increase(3 * DAY);
     await escrow.connect(freelancer).claimAfterReview();
-    await withdrawCredit(custodian, freelancer, amount);
+    await withdrawCredit(custodian, freelancer, netOf(amount));
+    await withdrawCredit(custodian, f.treasury, feeOf(amount));
   });
 
   it("works with an ERC-20 held by the custodian (test USDC)", async function () {
@@ -131,7 +133,8 @@ describe("FreelanceEscrow", function () {
     await escrow.connect(freelancer).accept();
     await escrow.connect(freelancer).markDelivered();
     await escrow.connect(client).release();
-    await withdrawCredit(custodian, freelancer, amount, await usdc.getAddress(), usdc);
+    await withdrawCredit(custodian, freelancer, netOf(amount), await usdc.getAddress(), usdc);
+    await withdrawCredit(custodian, f.treasury, feeOf(amount), await usdc.getAddress(), usdc);
   });
 
   it("summary() returns the dashboard snapshot incl. custodian details", async function () {
@@ -158,7 +161,7 @@ describe("FreelanceEscrow", function () {
       await escrow.connect(client).withdrawDispute();
       expect(await escrow.status()).to.equal(S.Delivered);
       await escrow.connect(client).release();
-      await withdrawCredit(f.custodian, freelancer, amount);
+      await withdrawCredit(f.custodian, freelancer, netOf(amount));
     });
 
     it("no referee: the parties can settle by propose + accept", async function () {
@@ -171,8 +174,9 @@ describe("FreelanceEscrow", function () {
       await expect(escrow.connect(client).acceptSettlement(toF)).to.be.revertedWithCustomError(escrow, "NotAllowed"); // proposer can't accept own
       await expect(escrow.connect(freelancer).acceptSettlement(toF + 1n)).to.be.revertedWithCustomError(escrow, "BadParams");
       await escrow.connect(freelancer).acceptSettlement(toF);
-      await withdrawCredit(custodian, freelancer, toF);
+      await withdrawCredit(custodian, freelancer, netOf(toF));
       await withdrawCredit(custodian, client, amount - toF);
+      await withdrawCredit(custodian, f.treasury, feeOf(toF));
       expect(await escrow.status()).to.equal(S.Resolved);
     });
 
@@ -184,8 +188,9 @@ describe("FreelanceEscrow", function () {
       await expect(escrow.connect(arb).resolveDispute(amount + 1n)).to.be.revertedWithCustomError(escrow, "BadParams");
       const toF = (amount * 60n) / 100n;
       await escrow.connect(arb).resolveDispute(toF);
-      await withdrawCredit(custodian, freelancer, toF);
+      await withdrawCredit(custodian, freelancer, netOf(toF));
       await withdrawCredit(custodian, client, amount - toF);
+      await withdrawCredit(custodian, f.treasury, feeOf(toF));
       expect(await escrow.status()).to.equal(S.Resolved);
 
       const g = await delivered(await withReferee());
@@ -230,8 +235,9 @@ describe("FreelanceEscrow", function () {
       const toF = (amount * 25n) / 100n;
       await expect(queue.connect(reviewer).decide(0, amount + 1n, "too much")).to.be.reverted;
       await queue.connect(reviewer).decide(0, toF, "Partial delivery");
-      await withdrawCredit(custodian, freelancer, toF);
+      await withdrawCredit(custodian, freelancer, netOf(toF));
       await withdrawCredit(custodian, client, amount - toF);
+      await withdrawCredit(custodian, f.treasury, feeOf(toF));
       expect(await escrow.status()).to.equal(S.Resolved);
       const c = await queue.getCase(0);
       expect(c.status).to.equal(1);

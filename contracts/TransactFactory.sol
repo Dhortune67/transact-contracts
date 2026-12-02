@@ -40,6 +40,9 @@ contract TransactFactory is IAgreementRegistry {
     ///         period so the reminder states can be seen in minutes. When false only the
     ///         30-day period is allowed.
     bool public immutable demoMode;
+    /// @notice Protocol-fee recipient wired into every FreelanceEscrow this factory creates.
+    ///         Fixed at deployment; there is no setter. Use a Safe at the same address on every chain.
+    address public immutable treasury;
 
     Entry[] public all;
     mapping(address => uint256[]) private _byUser;
@@ -54,14 +57,16 @@ contract TransactFactory is IAgreementRegistry {
 
     /// @param _custodian Must be non-zero and support `ICustodian` via ERC-165.
     /// @param reviewer Independent reviewer for the deployed `ReviewQueue`. Must be non-zero.
+    /// @param _treasury Protocol-fee recipient for freelance escrows. Must be non-zero.
     /// @param _demoMode Enables shortened TDP demo periods on test networks only.
-    constructor(ICustodian _custodian, address reviewer, bool _demoMode) {
-        if (address(_custodian) == address(0) || reviewer == address(0)) revert ZeroAddress();
+    constructor(ICustodian _custodian, address reviewer, address _treasury, bool _demoMode) {
+        if (address(_custodian) == address(0) || reviewer == address(0) || _treasury == address(0)) revert ZeroAddress();
         if (!_supportsInterface(address(_custodian), type(ICustodian).interfaceId)) {
             revert UnsupportedInterface();
         }
         custodian = _custodian;
         demoMode = _demoMode;
+        treasury = _treasury;
         reviewQueue = new ReviewQueue(reviewer, address(this));
         freelanceDeployer = new FreelanceEscrowDeployer();
         rentalDeployer = new RentalAgreementDeployer();
@@ -90,7 +95,8 @@ contract TransactFactory is IAgreementRegistry {
             disputeWindow,
             title,
             custodian,
-            address(reviewQueue)
+            address(reviewQueue),
+            treasury
         );
         _record(agreement, Kind.FreelanceEscrow, msg.sender, freelancer, arbiter);
     }

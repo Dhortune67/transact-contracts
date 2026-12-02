@@ -15,6 +15,8 @@ import {IReviewQueue, IReviewable} from "./IReviewQueue.sol";
 ///  2. Freelancer signs (`accept`), then marks the work delivered.
 ///  3. Client releases the fee, or the freelancer claims it if the client stays silent
 ///     for the review period after delivery. Credits are pulled via `custodian.withdraw`.
+///     On release the freelancer is credited 99% and the protocol treasury 1%
+///     (`FEE_BPS`), both as pull-payment credits in the same custodian call sequence.
 ///  4. No delivery by the deadline: client takes the money back. Client may cancel for a
 ///     full refund until the freelancer accepts.
 ///  5. Disputes can never leave money stuck:
@@ -25,8 +27,20 @@ import {IReviewQueue, IReviewable} from "./IReviewQueue.sol";
 ///     An escalated case the reviewer does not decide within `REVIEW_WINDOW` also defaults
 ///     to the payer.
 ///
+/// Protocol fee (`FEE_BPS` = 100 = 1%)
+///  - Charged ONLY on money paid to the freelancer: a full release / claim, and the
+///    freelancer's share of a dispute split (settlement, referee or review).
+///    fee = toFreelancer * FEE_BPS / 10_000 (rounded down); freelancer gets the rest,
+///    so freelancer + fee == the amount paid out to the freelancer side, with no dust.
+///  - NEVER charged on money returned to the client: cancel, refund after deadline,
+///    timeout default, or the client's share of a split.
+///  - `treasury` is fixed in the constructor (from the factory), non-zero and immutable.
+///    The fee is credited to it by the custodian like any other payout; the treasury pulls
+///    it with `custodian.withdraw`. Nothing in Transact can change it or pause it.
+///
 /// Invariants
-///  - No owner or admin. There is no function that can redirect funds to a third party.
+///  - No owner or admin. There is no function that can redirect funds to a third party;
+///    the only non-party recipient is the immutable `treasury`, and only for the fee.
 ///  - Accidental ETH is rejected by `receive` / `fallback`.
 ///  - `onFunded` is callable only by the bound custodian, only once, from `AwaitingDeposit`.
 ///  - Timeout always credits the payer and opens or marks a ReviewQueue case
@@ -59,6 +73,9 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     uint64 public constant MAX_DISPUTE_WINDOW = 180 days;
     uint64 public constant MAX_DEADLINE_LEAD = 730 days;
     uint256 public constant MAX_TITLE_LENGTH = 128;
+    /// @notice Protocol fee in basis points (100 = 1%) on amounts paid to the freelancer.
+    uint256 public constant FEE_BPS = 100;
+    uint256 public constant BPS_DENOMINATOR = 10_000;
 
     address public immutable client;
     address public immutable freelancer;
@@ -72,6 +89,8 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     uint64 public immutable disputeWindow;
     ICustodian public immutable custodian;
     IReviewQueue public immutable reviewQueue;
+    /// @notice Receives the protocol fee. Set once by the factory; never changes.
+    address public immutable treasury;
     string public title;
 
     Status public status;
@@ -118,6 +137,8 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     event Escalated(address indexed by, uint256 caseId, uint64 reviewDeadline);
     event DisputeResolved(uint256 toFreelancer, uint256 toClient, string how);
     event TimedOutToPayer(uint256 amount);
+    /// @notice The protocol fee credited to the treasury for this job (pull payment).
+    event ProtocolFeeCredited(address indexed job, address indexed treasury, uint256 amount);
 
     error NotAllowed();
     error BadStatus();
@@ -153,6 +174,7 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     /// @param _title At most `MAX_TITLE_LENGTH` bytes.
     /// @param _custodian Must support `ICustodian` via ERC-165.
     /// @param _reviewQueue Must support `IReviewQueue` via ERC-165.
+    /// @param _treasury Protocol-fee recipient. Non-zero and not a party.
     constructor(
         address _client,
         address _freelancer,
@@ -164,7 +186,8 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         uint64 _disputeWindow,
         string memory _title,
         ICustodian _custodian,
-        address _reviewQueue
+        address _reviewQueue,
+        address _treasury
     ) {
         if (_client == address(0) || _freelancer == address(0)) revert ZeroAddress();
         if (_client == _freelancer) revert SameParty();
@@ -175,7 +198,8 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         if (_reviewPeriod < MIN_REVIEW_PERIOD || _reviewPeriod > MAX_REVIEW_PERIOD) revert ReviewPeriodOutOfBounds();
         if (_disputeWindow < MIN_DISPUTE_WINDOW || _disputeWindow > MAX_DISPUTE_WINDOW) revert DisputeWindowOutOfBounds();
         if (bytes(_title).length > MAX_TITLE_LENGTH) revert TitleTooLong();
-        if (address(_custodian) == address(0) || _reviewQueue == address(0)) revert ZeroAddress();
+        if (address(_custodian) == address(0) || _reviewQueue == address(0) || _treasury == address(0)) revert ZeroAddress();
+        if (_treasury == _client || _treasury == _freelancer) revert SameParty();
         if (!_supportsInterface(address(_custodian), type(ICustodian).interfaceId)) revert UnsupportedInterface();
         if (!_supportsInterface(_reviewQueue, type(IReviewQueue).interfaceId)) revert UnsupportedInterface();
 
@@ -191,8 +215,9 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         title = _title;
         custodian = _custodian;
         reviewQueue = IReviewQueue(_reviewQueue);
+        treasury = _treasury;
         status = Status.AwaitingDeposit;
-        _custodian.openEscrow(_client, _freelancer, _token, _amount);
+        _custodian.openEscrow(_client, _freelancer, _treasury, _token, _amount);
     }
 
     /// @inheritdoc IEscrowController
@@ -236,11 +261,11 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         emit Delivered(deliveredAt);
     }
 
-    /// @notice Client releases the full fee to the freelancer.
+    /// @notice Client releases the payment: 99% to the freelancer, 1% protocol fee.
     function release() external nonReentrant only(client) {
         if (status != Status.Accepted && status != Status.Delivered) revert BadStatus();
         status = Status.Released;
-        custodian.payOut(freelancer, amount);
+        _payFreelancer(amount);
         emit Released(amount);
     }
 
@@ -249,7 +274,7 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         if (status != Status.Delivered) revert BadStatus();
         if (block.timestamp < uint256(deliveredAt) + reviewPeriod) revert TooEarly();
         status = Status.Released;
-        custodian.payOut(freelancer, amount);
+        _payFreelancer(amount);
         emit Released(amount);
     }
 
@@ -355,14 +380,37 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         emit TimedOutToPayer(amount);
     }
 
-    /// @dev Credits both parties first (no external token transfer), so one reverting
+    /// @dev `toFreelancer` is gross: the protocol fee comes out of the freelancer's share only.
+    ///      Credits both parties first (no external token transfer), so one reverting
     ///      recipient cannot block the other. Recipients pull via `custodian.withdraw`.
     function _split(uint256 toFreelancer, string memory how) private {
         status = Status.Resolved;
         uint256 toClient = amount - toFreelancer;
-        custodian.payOut(freelancer, toFreelancer);
+        _payFreelancer(toFreelancer);
         custodian.payOut(client, toClient);
         emit DisputeResolved(toFreelancer, toClient, how);
+    }
+
+    /// @notice Protocol fee on `gross` paid to the freelancer, rounded down.
+    function protocolFee(uint256 gross) public pure returns (uint256) {
+        return (gross * FEE_BPS) / BPS_DENOMINATOR;
+    }
+
+    /// @notice What the freelancer actually receives from `gross` (gross minus the fee).
+    function netToFreelancer(uint256 gross) external pure returns (uint256) {
+        return gross - protocolFee(gross);
+    }
+
+    /// @dev Credits `gross` to the freelancer side: net to the freelancer, fee to the
+    ///      treasury. Both are custodian credits (pull payments); nothing is pushed, so a
+    ///      treasury that cannot receive tokens can never block a release.
+    function _payFreelancer(uint256 gross) private {
+        uint256 fee = protocolFee(gross);
+        custodian.payOut(freelancer, gross - fee);
+        if (fee != 0) {
+            custodian.payOut(treasury, fee);
+            emit ProtocolFeeCredited(address(this), treasury, fee);
+        }
     }
 
     /// @notice Dashboard snapshot. Field layout is part of the frontend ABI and must stay stable.

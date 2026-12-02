@@ -14,7 +14,8 @@ import {ICustodian, IEscrowController} from "./ICustodian.sol";
 /// @dev Safety properties (covered by tests):
 ///  - no owner, no admin, no upgrade, no sweep or rescue of any kind;
 ///  - only an escrow's own controller can instruct `payOut`;
-///  - payouts can only be credited to that escrow's payer or payee;
+///  - payouts can only be credited to that escrow's payer, payee, or the fee recipient
+///    fixed when the escrow was opened (the protocol treasury);
 ///  - only the named payer can fund, with the exact agreed amount, once;
 ///  - `payOut` / `collectAndCredit` never push tokens; recipients pull via `withdraw`;
 ///  - fee-on-transfer and rebasing tokens are rejected by a balance-delta check;
@@ -27,6 +28,7 @@ contract MockCustodian is ICustodian, ReentrancyGuard, ERC165 {
     struct Escrow {
         address payer;
         address payee;
+        address feeRecipient;
         address token;
         uint256 amount;
         uint256 held;
@@ -37,6 +39,7 @@ contract MockCustodian is ICustodian, ReentrancyGuard, ERC165 {
     mapping(address token => mapping(address account => uint256)) private _claimable;
 
     event EscrowOpened(address indexed controller, address indexed payer, address indexed payee, address token, uint256 amount);
+    event FeeRecipientSet(address indexed controller, address indexed feeRecipient);
     event Deposited(address indexed controller, address indexed payer, uint256 amount);
     event Credited(address indexed controller, address indexed to, address indexed token, uint256 amount);
     event Collected(address indexed from, address indexed to, address indexed token, uint256 amount);
@@ -73,18 +76,22 @@ contract MockCustodian is ICustodian, ReentrancyGuard, ERC165 {
     }
 
     /// @inheritdoc ICustodian
-    function openEscrow(address payer, address payee, address token, uint256 amount) external {
+    function openEscrow(address payer, address payee, address feeRecipient, address token, uint256 amount) external {
         if (payer == address(0) || payee == address(0)) revert ZeroAddress();
         if (payer == payee) revert SameParty();
+        if (feeRecipient == payer || feeRecipient == payee) revert SameParty();
         if (amount == 0) revert ZeroAmount();
         Escrow storage e = _escrows[msg.sender];
         if (e.opened) revert AlreadyOpen();
         e.payer = payer;
         e.payee = payee;
+        // slither-disable-next-line missing-zero-check
+        e.feeRecipient = feeRecipient; // address(0) = no fee recipient
         e.token = token;
         e.amount = amount;
         e.opened = true;
         emit EscrowOpened(msg.sender, payer, payee, token, amount);
+        if (feeRecipient != address(0)) emit FeeRecipientSet(msg.sender, feeRecipient);
     }
 
     /// @inheritdoc ICustodian
@@ -113,7 +120,7 @@ contract MockCustodian is ICustodian, ReentrancyGuard, ERC165 {
     function payOut(address to, uint256 amount) external nonReentrant {
         Escrow storage e = _escrows[msg.sender];
         if (!e.opened) revert NotController();
-        if (to != e.payer && to != e.payee) revert BadRecipient();
+        if (to != e.payer && to != e.payee && (to != e.feeRecipient || to == address(0))) revert BadRecipient();
         if (amount == 0) return;
         if (amount > e.held) revert InsufficientHeld();
         e.held -= amount;

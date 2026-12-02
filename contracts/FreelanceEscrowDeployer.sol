@@ -27,7 +27,8 @@ contract FreelanceEscrowDeployer {
         uint64 disputeWindow,
         string calldata title,
         ICustodian custodian,
-        address reviewQueue
+        address reviewQueue,
+        address treasury
     ) external returns (address agreement) {
         if (msg.sender != factory) revert NotFactory();
         agreement = address(
@@ -42,7 +43,8 @@ contract FreelanceEscrowDeployer {
                 disputeWindow,
                 title,
                 custodian,
-                reviewQueue
+                reviewQueue,
+                treasury
             )
         );
     }

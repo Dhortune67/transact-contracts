@@ -1,5 +1,6 @@
-// Deploys the full Transact stack to ONE test network and records it in
-// frontend/src/generated/deployments.json (keyed by chainId; other chains' entries are never touched).
+// Deploys the v1 stack (no protocol fee) to ONE test network and records it in
+// deployments.json (keyed by chainId; other chains' entries are never touched).
+// On this v2 tree, new deployments must go through deploy-v2.js instead.
 //
 //   npx hardhat run scripts/deploy.js --network <localhost|baseSepolia|arbitrumSepolia|opSepolia|worldSepolia>
 //
@@ -59,7 +60,7 @@ async function main() {
   const chainId = Number(network.config.chainId);
   if (!TEST_CHAINS[chainId]) throw new Error(`Refusing to deploy to chain ${chainId}: test networks only`);
   const signers = await ethers.getSigners();
-  if (!signers.length) throw new Error("No deployer account configured (set DEPLOYER_PRIVATE_KEY in /workspace/transact/.env)");
+  if (!signers.length) throw new Error("No deployer account configured (set DEPLOYER_PRIVATE_KEY in a local gitignored .env)");
   const deployer = signers[0];
   const dryRun = process.env.DRY_RUN === "1";
   if (dryRun && network.name !== "hardhat") throw new Error("DRY_RUN only works on the in-process hardhat network");
@@ -68,6 +69,11 @@ async function main() {
   if (all[chainId] && process.env.FORCE !== "1" && !dryRun && chainId !== 31337) {
     console.log(`Chain ${chainId} (${TEST_CHAINS[chainId].label}) already has a deployment (factory ${all[chainId].factory}). Set FORCE=1 to redeploy.`);
     return;
+  }
+  // This script records the v1 stack (no protocol fee). The contracts on this branch are v2
+  // (TransactFactory takes a treasury), so new deployments must go through deploy-v2.js.
+  if ((await ethers.getContractFactory("TransactFactory")).interface.deploy.inputs.length !== 3) {
+    throw new Error("These contracts are v2 (1% protocol fee + treasury). Use scripts/deploy-v2.js (npm run deploy:v2:<network>) with TREASURY_ADDRESS; v1 records in deployments.json stay as they are.");
   }
   if (chainId !== 31337) await preflight(deployer, chainId);
 

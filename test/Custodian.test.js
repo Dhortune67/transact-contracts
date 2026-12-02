@@ -69,7 +69,7 @@ describe("Custody: Transact never holds funds", function () {
   it("a rogue agreement cannot pay a third party", async function () {
     const { custodian, stranger, client, freelancer } = await loadFixture(setup);
     // stranger acts as a controller of its own escrow
-    await custodian.connect(stranger).openEscrow(client.address, freelancer.address, ethers.ZeroAddress, 5n);
+    await custodian.connect(stranger).openEscrow(client.address, freelancer.address, ethers.ZeroAddress, ethers.ZeroAddress, 5n);
     await expect(custodian.connect(stranger).payOut(stranger.address, 1)).to.be.revertedWithCustomError(custodian, "BadRecipient");
   });
 });

@@ -13,7 +13,15 @@
     "deploy:opSepolia": "hardhat run scripts/deploy.js --network opSepolia",
     "deploy:worldSepolia": "hardhat run scripts/deploy.js --network worldSepolia",
     "status": "node scripts/status.js",
-    "deploy:testnets": "node scripts/status.js --deploy"
+    "deploy:testnets": "node scripts/status.js --deploy",
+    "deploy:v2:dry": "hardhat run scripts/deploy-v2.js",
+    "deploy:v2:local": "hardhat run scripts/deploy-v2.js --network localhost",
+    "deploy:v2:baseSepolia": "hardhat run scripts/deploy-v2.js --network baseSepolia",
+    "deploy:v2:arbitrumSepolia": "hardhat run scripts/deploy-v2.js --network arbitrumSepolia",
+    "deploy:v2:opSepolia": "hardhat run scripts/deploy-v2.js --network opSepolia",
+    "deploy:v2:worldSepolia": "hardhat run scripts/deploy-v2.js --network worldSepolia",
+    "deploy:v2:testnets": "npm run deploy:v2:baseSepolia && npm run deploy:v2:arbitrumSepolia && npm run deploy:v2:opSepolia && npm run deploy:v2:worldSepolia",
+    "abis": "hardhat compile && node scripts/export-abis.js"
   },
   "keywords": [],
   "author": "",

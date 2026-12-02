@@ -6,3 +6,6 @@ coverage/
 .env
 .env.*
 *.log
+
+deployments-v2-progress/
+abis.json

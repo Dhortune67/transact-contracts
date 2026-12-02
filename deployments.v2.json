@@ -1,0 +1,58 @@
+{
+  "4801": {
+    "version": 2,
+    "chainId": 4801,
+    "factory": "0xF4f54b8FD5E09cE43b7C3ab89cCa0D8687aa7De9",
+    "custodian": "0xb9d81b9F523fb1177ED7CCb4F3EcFaD793916C75",
+    "reviewQueue": "0x38Fccc20789fBc3657C737CAE30755609afd370B",
+    "testUsdc": "0xf8615D641172E74EE0a754C9932e55DEb27772E3",
+    "reviewer": "0x1943b3A34B4880607720Ae9E634D0f5cEd13bD0e",
+    "treasury": "0x3d2028896B01a5b761bA177a5159f0dcD8B85020",
+    "feeBps": 100,
+    "freelanceDeployer": "0xF036DbF7e71561a41DBc1C6dd1fcFb7FE84b7da0",
+    "rentalDeployer": "0x9650D969Af56F861F14ae8666773A3caC026C7A4",
+    "deployedAt": "2026-12-01T21:26:32.517Z"
+  },
+  "84532": {
+    "version": 2,
+    "chainId": 84532,
+    "factory": "0xed7c027A014F83383F743A0b5AFC1D281196D437",
+    "custodian": "0xB85E2f3e01150A0e2652179f3521921F5524290D",
+    "reviewQueue": "0x98e7783A3496f7e46dD3f18A9E51cc05F9369Ca5",
+    "testUsdc": "0x032073c007480215B8196D956C0023B6A2e10cA0",
+    "reviewer": "0x1943b3A34B4880607720Ae9E634D0f5cEd13bD0e",
+    "treasury": "0x3d2028896B01a5b761bA177a5159f0dcD8B85020",
+    "feeBps": 100,
+    "freelanceDeployer": "0xB62eaF0eeCB04AFF2a3526C20c2Fb8D2240D5633",
+    "rentalDeployer": "0x5aE6FA8209807693d73e53c3594DBd04e3948BD4",
+    "deployedAt": "2026-12-01T21:26:22.754Z"
+  },
+  "421614": {
+    "version": 2,
+    "chainId": 421614,
+    "factory": "0xF4f54b8FD5E09cE43b7C3ab89cCa0D8687aa7De9",
+    "custodian": "0xb9d81b9F523fb1177ED7CCb4F3EcFaD793916C75",
+    "reviewQueue": "0x38Fccc20789fBc3657C737CAE30755609afd370B",
+    "testUsdc": "0xf8615D641172E74EE0a754C9932e55DEb27772E3",
+    "reviewer": "0x1943b3A34B4880607720Ae9E634D0f5cEd13bD0e",
+    "treasury": "0x3d2028896B01a5b761bA177a5159f0dcD8B85020",
+    "feeBps": 100,
+    "freelanceDeployer": "0xF036DbF7e71561a41DBc1C6dd1fcFb7FE84b7da0",
+    "rentalDeployer": "0x9650D969Af56F861F14ae8666773A3caC026C7A4",
+    "deployedAt": "2026-12-01T21:26:49.412Z"
+  },
+  "11155420": {
+    "version": 2,
+    "chainId": 11155420,
+    "factory": "0xF4f54b8FD5E09cE43b7C3ab89cCa0D8687aa7De9",
+    "custodian": "0xb9d81b9F523fb1177ED7CCb4F3EcFaD793916C75",
+    "reviewQueue": "0x38Fccc20789fBc3657C737CAE30755609afd370B",
+    "testUsdc": "0xf8615D641172E74EE0a754C9932e55DEb27772E3",
+    "reviewer": "0x1943b3A34B4880607720Ae9E634D0f5cEd13bD0e",
+    "treasury": "0x3d2028896B01a5b761bA177a5159f0dcD8B85020",
+    "feeBps": 100,
+    "freelanceDeployer": "0xF036DbF7e71561a41DBc1C6dd1fcFb7FE84b7da0",
+    "rentalDeployer": "0x9650D969Af56F861F14ae8666773A3caC026C7A4",
+    "deployedAt": "2026-12-01T21:26:43.083Z"
+  }
+}

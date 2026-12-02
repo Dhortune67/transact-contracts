@@ -18,6 +18,9 @@ pragma solidity ^0.8.24;
 ///    named payer or payee, and to honour `withdraw`. A malicious custodian can freeze
 ///    or mis-attribute funds; it cannot be authorised to pay a third party through this
 ///    interface, and Transact itself has no admin key that could redirect funds.
+///  - Protocol fee: an escrow may name ONE fee recipient (the Transact treasury) when it is
+///    opened. That address is fixed for the escrow's lifetime, so the only accounts a
+///    controller can ever credit are payer, payee and that pre-declared fee recipient.
 ///  - Agreements only ever *instruct* payouts. They never receive, hold or forward the
 ///    principal.
 ///
@@ -45,9 +48,11 @@ interface ICustodian {
     /// @notice Register an escrow. `msg.sender` becomes its sole controller (the agreement).
     /// @param payer The client who will fund and who receives refunds/timeouts.
     /// @param payee The freelancer who receives a release or a split share.
+    /// @param feeRecipient Protocol-fee recipient (treasury) fixed for this escrow, or
+    ///        address(0) for none. It may receive credits only via `payOut`.
     /// @param token address(0) for ETH, otherwise a standard ERC-20.
     /// @param amount Exact principal that must later be deposited, in wei or token units.
-    function openEscrow(address payer, address payee, address token, uint256 amount) external;
+    function openEscrow(address payer, address payee, address feeRecipient, address token, uint256 amount) external;
 
     /// @notice The named payer funds the escrow directly with the custodian (never via Transact).
     /// @dev Native coin when the escrow token is address(0); otherwise an ERC-20 pull
@@ -60,8 +65,8 @@ interface ICustodian {
     function held(address controller) external view returns (uint256);
 
     /// @notice Controller credits `to` with a claimable payout. No external transfer.
-    /// @dev `to` MUST be the escrow's payer or payee. Decrements `held`.
-    /// @param to Payer or payee of this controller's escrow.
+    /// @dev `to` MUST be the escrow's payer, payee or (if set) its fee recipient. Decrements `held`.
+    /// @param to Payer, payee or fee recipient of this controller's escrow.
     /// @param amount Amount to credit, in the escrow token. Zero is a no-op.
     function payOut(address to, uint256 amount) external;
 

@@ -1,7 +1,7 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const { time } = require("@nomicfoundation/hardhat-toolbox/network-helpers");
-const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit } = require("./helpers");
+const { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit, feeOf } = require("./helpers");
 
 const S = { AwaitingDeposit: 0, Funded: 1, Accepted: 2, Delivered: 3, Disputed: 4, Escalated: 5, Released: 6, Refunded: 7, Resolved: 8, Cancelled: 9, TimedOut: 10 };
 const TERMINAL = new Set([S.Released, S.Refunded, S.Resolved, S.Cancelled, S.TimedOut]);
@@ -13,7 +13,9 @@ const TERMINAL = new Set([S.Released, S.Refunded, S.Resolved, S.Cancelled, S.Tim
  *  - custodian ETH/token balance >= sum(held) + sum(claimable);
  *  - held is either 0 or the exact principal, never both overpaid and still held;
  *  - a terminal state implies held == 0 and (credited + withdrawn) == funded principal;
- *  - claimable can be withdrawn exactly once.
+ *  - claimable can be withdrawn exactly once;
+ *  - protocol fee: treasury total == floor(1% of everything paid to the freelancer side),
+ *    i.e. freelancer + fee == the gross released share; the client is never charged.
  */
 describe("Invariants: funds cannot be locked, overpaid or double-spent", function () {
   async function balances(s, escrow, token) {
@@ -37,6 +39,7 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
       held: await s.custodian.held(addr.escrow),
       claimClient: await s.custodian.claimable(s.client.address, token ? await token.getAddress() : ETH),
       claimFreelancer: await s.custodian.claimable(s.freelancer.address, token ? await token.getAddress() : ETH),
+      claimTreasury: await s.custodian.claimable(s.treasury.address, token ? await token.getAddress() : ETH),
     };
   }
 
@@ -48,12 +51,12 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
       expect(b.tokEscrow).to.equal(0n);
       expect(b.tokFactory).to.equal(0n);
       expect(b.tokQueue).to.equal(0n);
-      expect(b.tokCustodian).to.equal(b.held + b.claimClient + b.claimFreelancer);
+      expect(b.tokCustodian).to.equal(b.held + b.claimClient + b.claimFreelancer + b.claimTreasury);
     } else {
-      expect(b.ethCustodian).to.equal(b.held + b.claimClient + b.claimFreelancer);
+      expect(b.ethCustodian).to.equal(b.held + b.claimClient + b.claimFreelancer + b.claimTreasury);
     }
     // Accounting: nothing invented, nothing missing from what was funded and not yet withdrawn.
-    expect(b.held + b.claimClient + b.claimFreelancer + withdrawn).to.equal(funded);
+    expect(b.held + b.claimClient + b.claimFreelancer + b.claimTreasury + withdrawn).to.equal(funded);
   }
 
   async function runSequence({ erc20 = false, seed = 1, steps = 40 } = {}) {
@@ -63,6 +66,7 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
     const tokenAddr = erc20 ? await s.usdc.getAddress() : ETH;
     let funded = 0n;
     let withdrawn = 0n;
+    const out = new Map(); // withdrawn per account
     let rng = seed >>> 0;
     const next = () => {
       rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
@@ -87,6 +91,14 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
         await withdrawCredit(s.custodian, who, credit);
       }
       withdrawn += credit;
+      out.set(who.address, (out.get(who.address) ?? 0n) + credit);
+    };
+    const feeCheck = (b) => {
+      const toTreasury = b.claimTreasury + (out.get(s.treasury.address) ?? 0n);
+      const toFreelancer = b.claimFreelancer + (out.get(s.freelancer.address) ?? 0n);
+      const toClient = b.claimClient + (out.get(s.client.address) ?? 0n);
+      expect(toTreasury, "fee == 1% of the freelancer-side gross").to.equal(feeOf(toFreelancer + toTreasury));
+      expect(toClient + toFreelancer + toTreasury, "credits never exceed deposits").to.be.lte(funded);
     };
 
     for (let i = 0; i < steps; i++) {
@@ -146,10 +158,12 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
       } else if (TERMINAL.has(status)) {
         await maybeWithdraw(s.client);
         await maybeWithdraw(s.freelancer);
+        await maybeWithdraw(s.treasury);
       }
 
       const b = await balances(s, e.escrow, token);
       assertSafe(b, { funded, withdrawn, erc20 });
+      feeCheck(b);
       const st = Number(await e.escrow.status());
       if (TERMINAL.has(st)) {
         expect(b.held).to.equal(0n);
@@ -159,8 +173,10 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
     // Drain any remaining credits so a leftover claimable isn't mistaken for a lock.
     await maybeWithdraw(s.client);
     await maybeWithdraw(s.freelancer);
+    await maybeWithdraw(s.treasury);
     const final = await balances(s, e.escrow, token);
     assertSafe(final, { funded, withdrawn, erc20 });
+    feeCheck(final);
     const st = Number(await e.escrow.status());
     if (TERMINAL.has(st) && funded > 0n) {
       expect(final.held).to.equal(0n);
@@ -169,6 +185,7 @@ describe("Invariants: funds cannot be locked, overpaid or double-spent", functio
     // Double-spend: a second withdraw must fail.
     await expect(s.custodian.connect(s.client).withdraw(tokenAddr)).to.be.revertedWithCustomError(s.custodian, "NothingToWithdraw");
     await expect(s.custodian.connect(s.freelancer).withdraw(tokenAddr)).to.be.revertedWithCustomError(s.custodian, "NothingToWithdraw");
+    await expect(s.custodian.connect(s.treasury).withdraw(tokenAddr)).to.be.revertedWithCustomError(s.custodian, "NothingToWithdraw");
   }
 
   it("holds over 8 randomized ETH sequences", async function () {

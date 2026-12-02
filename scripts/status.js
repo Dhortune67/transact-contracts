@@ -1,5 +1,5 @@
 // Read-only: shows, for every test network, whether Transact is deployed and the deployer's balance.
-//   npm run status        (from /workspace/transact/contracts)
+//   npm run status        (from the repository root)
 // With --deploy it then runs the deploy script for every undeployed chain that is funded.
 const fs = require("fs");
 const path = require("path");
@@ -16,7 +16,7 @@ const MIN_ETH = 0.0005; // coarse threshold; deploy.js does the exact preflight 
 
 async function main() {
   const key = process.env.DEPLOYER_PRIVATE_KEY;
-  if (!key) throw new Error("DEPLOYER_PRIVATE_KEY is not set in /workspace/transact/.env");
+  if (!key) throw new Error("DEPLOYER_PRIVATE_KEY is not set in a local gitignored .env");
   const address = new ethers.Wallet(key).address;
   const deployments = JSON.parse(fs.readFileSync(depPath, "utf8"));
   const toDeploy = [];

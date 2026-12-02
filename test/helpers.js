@@ -6,12 +6,12 @@ const DAY = 24 * 60 * 60;
 const ETH = ethers.ZeroAddress;
 
 async function deployStack({ demoMode = true } = {}) {
-  const [client, freelancer, reviewer, stranger, arb] = await ethers.getSigners();
+  const [client, freelancer, reviewer, stranger, arb, treasury] = await ethers.getSigners();
   const custodian = await (await ethers.getContractFactory("MockCustodian")).deploy();
   const usdc = await (await ethers.getContractFactory("MockUSDC")).deploy();
-  const factory = await (await ethers.getContractFactory("TransactFactory")).deploy(await custodian.getAddress(), reviewer.address, demoMode);
+  const factory = await (await ethers.getContractFactory("TransactFactory")).deploy(await custodian.getAddress(), reviewer.address, treasury.address, demoMode);
   const queue = await ethers.getContractAt("ReviewQueue", await factory.reviewQueue());
-  return { client, freelancer, reviewer, stranger, arb, custodian, usdc, factory, queue };
+  return { client, freelancer, reviewer, stranger, arb, treasury, custodian, usdc, factory, queue };
 }
 
 /** Creates a FreelanceEscrow through the factory. Returns the contract handle. */
@@ -57,4 +57,9 @@ async function withdrawCredit(custodian, account, amount, token = ETH, erc20) {
   expect(await custodian.claimable(account.address, token)).to.equal(0n);
 }
 
-module.exports = { DAY, ETH, deployStack, newEscrow, fundEscrow, withdrawCredit };
+/** Protocol fee, same rounding as the contract: floor(gross * 100 / 10000). */
+const FEE_BPS = 100n;
+const feeOf = (gross) => (gross * FEE_BPS) / 10000n;
+const netOf = (gross) => gross - feeOf(gross);
+
+module.exports = { DAY, ETH, FEE_BPS, feeOf, netOf, deployStack, newEscrow, fundEscrow, withdrawCredit };

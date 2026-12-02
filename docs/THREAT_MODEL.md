@@ -1,8 +1,8 @@
 # Transact Smart Contracts — Threat Model & Audit Scope
 
 **Audience:** external security auditors and the Transact team.
-**Code:** this repository (source commit `2cbe796` of the Transact monorepo)
-**Date:** 29 November 2026 (Europe/London)
+**Code:** this repository (v2 contracts, tag `v2.0.0`). The $200 micro-bounty remains pinned to commit `04bc57b` (v1, no protocol fee).
+**Date:** 29 November 2026 (Europe/London); updated 2 December 2026
 **Scope:** the contracts that will be handed to an external auditor. This is the
 hardened post-MVP design for Base, with native ETH and standard ERC-20s (USDC).
 
@@ -209,8 +209,9 @@ balanceOf(custodian, T)  >=  Σ held(controller)[T]  +  Σ claimable[T][account]
 
 - `deposit` pulls the exact principal (balance-delta checked for ERC-20;
   `msg.value` checked for ETH) and sets `held = amount`.
-- `payOut` moves `held → claimable[token][to]` for `to ∈ {payer, payee}` only.
-  Zero is a no-op. No external transfer.
+- `payOut` moves `held → claimable[token][to]` for `to ∈ {payer, payee, feeRecipient}`
+  only, where `feeRecipient` is the treasury named once in `openEscrow` (v2, see
+  section 11; zero/unset for none). Zero is a no-op. No external transfer.
 - `collectAndCredit` pulls from `msg.sender` and credits `claimable`.
 - `withdraw` zeros the caller's claimable **before** the transfer (CEI). A
   failed transfer reverts and restores the credit. A reentrant `withdraw`
@@ -306,7 +307,7 @@ Command: `npx hardhat test` in `contracts/`.
 | `locked-ether` (Medium) | `FreelanceEscrow`, `RentalAgreement`, `ReviewQueue`, `TransactFactory` | **False positive.** `receive` / `fallback` are payable only so they can revert with the custom error `FundsNotAccepted`; they never accept ETH, and there is no withdrawal function because nothing is held. Annotated `slither-disable-next-line locked-ether`. |
 | `reentrancy-balance` (Medium) | `PaymentHelper._collectTo` | **Safe.** Called only from `RentalAgreement.payRent`, which is `nonReentrant`. The post-call `balanceOf == before` check is a *residual-funds assertion*, not a stale-balance authorization. A revert unwinds the pull. Annotated with justification. |
 | `missing-zero-check` (Low) | `token = _token` in both agreement constructors | **Intentional.** `address(0)` is the MVP native-ETH sentinel. A zero-check would reject ETH. Commented in source. |
-| `incorrect-equality` (Medium/Low) | `RentalAgreement.protectionDeadline` / `reminderFrom` (`start == 0`, `t == 0`) | **Intentional sentinel** meaning "the protection clock has not started". Not a token-balance comparison. |
+| `incorrect-equality` (Medium) | `RentalAgreement.protectionDeadline` / `reminderFrom` (`start == 0`, `t == 0`) | **False positive, intentional sentinel** meaning "the protection clock has not started". Not a balance comparison. Full triage in `SLITHER_TRIAGE.md`. These two findings are still reported by Slither (they are not suppressed), so the accurate summary is "0 High, 0 unresolved Medium; 2 Medium triaged as false positives". |
 
 ### 8.2 Remaining informational / optimization items (accepted)
 
@@ -344,9 +345,68 @@ Command: `npx hardhat test` in `contracts/`.
 
 ## 10. Out of scope for this audit package
 
-- The live Base Sepolia deployment (pre-hardening, push-payment). A future
-  cutover will deploy this tree and update `frontend/src/generated/deployments.json`.
-- The frontend, WalletConnect, and hosting.
+- Historical pre-hardening (push-payment) testnet deployments. Current v2 testnet
+  addresses for this tree are in `deployments.v2.json`.
+- An application frontend, wallet connectors, and hosting.
 - A production licensed-custodian or ADR adapter (interfaces only).
 - Formal verification (invariants are currently tested by a randomised
   state-machine suite, not a spec language).
+
+---
+
+## 11. Protocol fee (v2 contracts)
+
+Status: published in this repository as v2 (tag `v2.0.0`); deployed to the four test networks only
+(see `deployments.v2.json`). It is **not on mainnet** and has **not been independently audited**.
+The public $200 micro-bounty (`transact-contracts@04bc57b`) remains the v1 code and has **no fee**;
+v2 is outside the bounty scope. See `PROTOCOL_FEE.md` for the rule table and deploy commands.
+
+### 11.1 Design
+
+- **Non-custodial.** The fee is never held or forwarded by Transact contracts. At release the escrow
+  instructs the custodian to credit two balances: `payOut(freelancer, gross - fee)` and
+  `payOut(treasury, fee)`. Both are pull-payment credits, exactly like every other payout. The
+  treasury takes its credit with `custodian.withdraw(token)`. Escrow, factory and review queue still
+  hold zero ETH/tokens after every transaction.
+- **Fee rule.** `FEE_BPS = 100` is a `constant` (1%), `BPS_DENOMINATOR = 10_000`.
+  `fee = gross * FEE_BPS / 10_000`, rounded down.
+- **Where it applies.** Only to money paid to the freelancer: `release`, `claimAfterReview`, and the
+  freelancer's share of a dispute split (settlement, referee, review). Split inputs
+  (`proposeSettlement`, `resolveDispute`, `decide`) are gross; the client's share is never reduced.
+- **Where it does not.** `cancel`, `refundAfterDeadline`, and `settleByTimeout` (default to payer) refund
+  100%. A referee decision paying the freelancer 0 charges 0.
+- **Immutable treasury.** `treasury` is a `TransactFactory` constructor argument (immutable), passed into
+  every `FreelanceEscrow` (immutable). Both reject `address(0)`; the escrow also rejects a treasury equal
+  to the client or freelancer; the custodian rejects a fee recipient equal to a party. There is no setter,
+  owner, admin, pause or upgrade function for the treasury or the fee (asserted by a test over both ABIs).
+- **Custodian restriction.** The fee recipient is fixed per escrow in `openEscrow`. `payOut` credits only
+  payer, payee or that address. A rogue controller that did not declare a recipient cannot credit the
+  treasury or `address(0)` (tested).
+
+### 11.2 Threats and residual risk
+
+| Threat | Analysis |
+|---|---|
+| **Treasury cannot receive funds** (reverting contract, USDC-blocklisted address) | Cannot block release: the fee is a credit, never a push. Only the treasury's own `withdraw` fails; its credit stays claimable. Tested with a reverting-receiver treasury. |
+| **Treasury key compromise** | **Testnet:** the treasury is a personal EOA (Coinbase Wallet) because only worthless test tokens are involved. **Mainnet:** a Safe multisig (same address on every chain) will be used before real money. Residual risk is limited to *accrued, unwithdrawn fees*: compromise can never touch user escrow, redirect a job's funds, or change the fee, because the treasury address has no power over any agreement. Because it is immutable, rotating a compromised treasury requires deploying a new factory (existing escrows keep the old treasury); that is a deliberate trade-off against an admin key. |
+| **Fee manipulation / admin abuse** | None possible post-deploy: constant fee, immutable recipient, no privileged functions. Changing either means a new factory, visible on-chain and to users before they create jobs there. |
+| **Fee-avoidance** | A client and freelancer who collude can settle off-chain, or settle a dispute at 0 to the freelancer and pay outside Transact. Accepted: the protocol only charges for payouts it routes. Splitting work into jobs under 100 base units to round the fee to zero is uneconomic (gas far exceeds the saving; 100 units is $0.0001 for 6-decimal USDC). |
+| **Over-crediting / accounting** | `fee <= gross` always (1% of gross), so `gross - fee` cannot underflow. `payOut` still enforces `amount <= held`, so total credits can never exceed the deposit. The invariant suite checks, after every step of randomised ETH and ERC-20 sequences: `freelancer + fee == gross paid to the freelancer side`, `treasury == floor(1% of that gross)`, credits never exceed deposits, and `custodian balance == held + claimable (client, freelancer, treasury)`. |
+| **Rounding / dust** | Fee rounds down and the freelancer receives `gross - fee`, so every unit is credited: no dust is lost, stranded or created. Gross below 100 units pays no fee (1 unit, 99 units: fee 0). 100 and 101 units: fee 1. Rounding favours the freelancer by < 1 unit per payout. In a split, rounding is applied once to the freelancer's share (not to the whole amount), so the client's refund is exact. |
+| **Griefing via the extra credit** | The additional `payOut` is one storage write inside the existing `nonReentrant` custodian call; gas cost is bounded and there is no loop or external push. |
+| **Interface change** | `ICustodian.openEscrow` gained a `feeRecipient` argument. A production custodian adapter must implement the same restriction (credit only payer, payee, and the single declared recipient). This is part of the custodian trust assumption. |
+
+### 11.3 Tests
+
+`ProtocolFee.test.js` (20 tests): 99/1 split on a $100 job, claim after review, rounding at 1/99/100/101/199/12,345
+units, treasury withdrawal in ETH and ERC-20, reverting-treasury release, no fee on cancel/deadline refund/timeout/zero
+referee share, fee on the freelancer's split share only, zero/party treasury reverts, no setter in the ABI, and custodian
+recipient restriction. `Invariant.test.js` now also asserts the fee invariants above.
+
+### 11.4 Mainnet fee adjustability (decision)
+
+**Decision (1 Dec 2026): Option A, fee set per factory at deployment and immutable per factory. Option B rejected.**
+
+- **A (chosen):** the fee becomes a factory constructor argument, copied into each escrow as an `immutable`. Changing the fee means deploying a new factory; every existing job keeps the fee it was created with. There is still **no admin, pause or upgrade key**, so §2's invariants and the "zero admin keys, zero backdoors" claim hold. New risk: none beyond a mis-set constructor value at deployment, mitigated by a sanity bound (`feeBps <= 200`) and the deployment checklist.
+- **B (rejected):** an adjustable fee with a hard-coded cap (e.g. 2%), changeable only by a Safe multisig through a timelock (e.g. 7 days), with the fee snapshotted per job at creation. Even with the cap, timelock and snapshot, B introduces an admin key (key compromise, governance capture, social-engineering of signers) and would contradict the published "no admin keys" claim, so it is out.
+- Testnet deployments keep the constant 1% (`FEE_BPS = 100`); no contract change is made now. Full comparison: `PROTOCOL_FEE.md`, "Mainnet fee adjustability options".
