@@ -43,7 +43,7 @@ This document lists the bug reports that outside researchers opened on this repo
   - The cost of each cycle is two transactions per review period (minimum review period 1 hour).
 - **Suggested v3 direction (not implemented):** pause the review clock during a dispute instead of restarting it, for example by extending the claim deadline by only the time spent in the dispute, or leave `deliveredAt` unchanged when a dispute is withdrawn. Consider limiting repeat disputes by the same party or barring a new dispute once the review period has elapsed. PR #5 proposes a related change (one dispute per party, and no `deliveredAt` reset when the client withdraws its own dispute); it is not merged.
 - **Reproduction:** `test_I3_reporterPoC_clientLoopBlocksClaim_thenReviewerSilent` (reporter's scenario), `test_I3_noLoopNeeded_singleDisputeThenSilence`, `test_I3_remedy_escalateFreezesLoop_reviewerPays`, and control `test_I3_control_claimAfterReviewWorks`. All pass on both v1 and v2.
-- **Bounty:** decision on 8 Dec 2026: although this does not meet the strict "critical" criterion, it is a valid first-reported design finding, and a $200 goodwill bounty is being paid to the reporter. **Payment pending.**
+- **Bounty:** decision on 8 Dec 2026: although this does not meet the strict "critical" criterion, it is a valid first-reported design finding, and a $200 goodwill bounty was approved for the reporter. **Paid** on 11 Dec 2026: 200 USDC on Base to `0x38D48853AA5dac50AC0Bbf73d63649f2fC4D73df`, transaction [0x2887…88ba](https://basescan.org/tx/0x2887ac2c0fad11a7054df3a180599de26cfafda501ac263a62e252fea89688ba). Issue #3 has been closed as completed.
 
 ## Finding 2: Issue #4, timeout payout depends on the ReviewQueue call
 
