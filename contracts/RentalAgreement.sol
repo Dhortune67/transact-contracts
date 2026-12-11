@@ -191,12 +191,14 @@ contract RentalAgreement is ReentrancyGuard, PaymentHelper {
         emit Cancelled();
     }
 
-    /// @notice Landlord states the date they actually received the deposit (off-chain).
-    /// The 30 days run from that date. Without it, they run from the signing date.
+    /// @notice Landlord states the date they actually received the deposit (off-chain), on or before
+    ///         signing and before the default signing-based deadline expires. The 30 days run from
+    ///         that date; without it, they run from the signing date.
     function confirmDepositReceived(uint64 receivedAt) external only(landlord) {
         if (status != Status.Active || depositAmount == 0) revert BadStatus();
         if (depositReceivedAt != 0 || protectedAt != 0) revert BadStatus();
-        if (receivedAt == 0 || receivedAt > block.timestamp) revert BadParams();
+        if (block.timestamp > protectionDeadline()) revert BadStatus();
+        if (receivedAt == 0 || receivedAt > signedAt) revert BadParams();
         depositReceivedAt = receivedAt;
         emit DepositReceivedConfirmed(receivedAt, receivedAt + protectionPeriod);
     }

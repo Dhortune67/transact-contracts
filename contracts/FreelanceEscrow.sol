@@ -97,11 +97,14 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     Status public statusBeforeDispute;
     uint64 public deliveredAt;
     address public disputedBy;
+    uint64 public disputedAt;
     uint64 public disputeDeadline;
     uint64 public reviewDeadline;
     uint256 public reviewCaseId;
     address public settlementProposer;
     uint256 public settlementToFreelancer;
+    bool public clientDisputed;
+    bool public freelancerDisputed;
 
     struct Summary {
         Status status;
@@ -288,27 +291,50 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     }
 
     /// @notice Either party raises a dispute, freezing release and claim.
+    /// @dev Bounded to the active delivery/review window and at most once per party so neither
+    ///      party can lock funds past the deadline or loop raise/withdraw to stall settlement.
     function raiseDispute() external {
         if (msg.sender != client && msg.sender != freelancer) revert NotAllowed();
-        if (status != Status.Accepted && status != Status.Delivered) revert BadStatus();
+        if (status == Status.Accepted) {
+            if (block.timestamp > deadline) revert TooLate();
+        } else if (status == Status.Delivered) {
+            if (block.timestamp >= uint256(deliveredAt) + reviewPeriod) revert TooLate();
+        } else {
+            revert BadStatus();
+        }
+        if (msg.sender == client) {
+            if (clientDisputed) revert NotAllowed();
+            clientDisputed = true;
+        } else {
+            if (freelancerDisputed) revert NotAllowed();
+            freelancerDisputed = true;
+        }
         statusBeforeDispute = status;
         status = Status.Disputed;
         disputedBy = msg.sender;
+        disputedAt = uint64(block.timestamp);
         disputeDeadline = uint64(block.timestamp) + disputeWindow;
         settlementProposer = address(0);
         settlementToFreelancer = 0;
         emit DisputeRaised(msg.sender, disputeDeadline);
     }
 
-    /// @notice The party who raised the dispute can drop it (e.g. sorted out directly).
+    /// @notice The party who raised the dispute can drop it before the dispute window expires.
     function withdrawDispute() external {
         if (status != Status.Disputed) revert BadStatus();
         if (msg.sender != disputedBy) revert NotAllowed();
+        if (block.timestamp > disputeDeadline) revert TooLate();
         status = statusBeforeDispute;
-        if (status == Status.Delivered) deliveredAt = uint64(block.timestamp); // fresh review time
+        // Do not let the client reset deliveredAt by disputing and withdrawing; only pause
+        // the review clock for the dispute's duration if the freelancer initiated the dispute.
+        if (status == Status.Delivered && disputedBy == freelancer) {
+            deliveredAt += uint64(block.timestamp) - disputedAt;
+        }
         disputedBy = address(0);
+        disputedAt = 0;
         disputeDeadline = 0;
         settlementProposer = address(0);
+        settlementToFreelancer = 0;
         emit DisputeWithdrawn(msg.sender);
     }
 
@@ -323,11 +349,12 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         emit SettlementProposed(msg.sender, toFreelancer);
     }
 
-    /// @notice The other party accepts the proposal. `expected` must match, so a
-    ///         last-second change by the proposer cannot catch them out.
+    /// @notice The other party accepts the proposal while the dispute window is open.
+    ///         `expected` must match, so a last-second change by the proposer cannot catch them out.
     function acceptSettlement(uint256 expected) external nonReentrant {
         if (msg.sender != client && msg.sender != freelancer) revert NotAllowed();
         if (status != Status.Disputed) revert BadStatus();
+        if (block.timestamp > disputeDeadline) revert TooLate();
         if (settlementProposer == address(0) || settlementProposer == msg.sender) revert NotAllowed();
         if (expected != settlementToFreelancer) revert BadParams();
         _split(expected, "settlement");
