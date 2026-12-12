@@ -305,7 +305,7 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
         if (status != Status.Disputed) revert BadStatus();
         if (msg.sender != disputedBy) revert NotAllowed();
         status = statusBeforeDispute;
-        if (status == Status.Delivered) deliveredAt = uint64(block.timestamp); // fresh review time
+        if (status == Status.Delivered) deliveredAt = deliveredAtBeforeDispute; // preserve original deliveredAt value
         disputedBy = address(0);
         disputeDeadline = 0;
         settlementProposer = address(0);
