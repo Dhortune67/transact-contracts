@@ -73,3 +73,9 @@ A **$200 out-of-pocket micro-bounty** is offered for the first valid **critical*
 - Deployer keys, if you run `scripts/deploy-v2.js` or `scripts/deploy.js`, belong in a local `.env` (`DEPLOYER_PRIVATE_KEY`). That file is gitignored and is never committed. There is deliberately no mainnet network in the Hardhat config.
 
 `MockCustodian` is a demo stand-in (`isLicensedProvider() == false`). A production launch would swap in an `ICustodian` adapter for a Safe multi-sig or an FCA-licensed EMI — no changes to the agreement contracts.
+
+## Licensing
+
+The v2.0.0 source files keep their existing MIT licence headers (`SPDX-License-Identifier: MIT`) unchanged, so the audited release can be reproduced exactly. Licensing for future versions will be decided separately.
+
+OpenZeppelin Contracts are used under their MIT License.
