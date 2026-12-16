@@ -141,9 +141,3 @@ The reporters did not attach full test files (Darkernity posted snippets in the 
 3. Whether the timeout payout should be independent of the ReviewQueue call (#4).
 4. Whether `acceptSettlement()` should enforce `disputeDeadline` (PR #5 item 2).
 5. Whether the landlord-supplied `receivedAt` in `confirmDepositReceived()` should be bounded (PR #5 item 3).
-
-## Known testnet limitation: shared custodian
-
-- Each agreement has its own contract, but on testnet funds sit in one shared `MockCustodian` per network. A token-level freeze or blocklist (for example the USDC issuer's blacklister) applied to that custodian address would affect every deal held there.
-- Production replaces `MockCustodian` with a licensed custodian adapter via the `ICustodian` interface, and client-fund segregation sits with that custodian.
-- This is a documented testnet limitation, not a Solidity change.
