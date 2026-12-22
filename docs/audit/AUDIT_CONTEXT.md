@@ -141,3 +141,43 @@ The reporters did not attach full test files (Darkernity posted snippets in the 
 3. Whether the timeout payout should be independent of the ReviewQueue call (#4).
 4. Whether `acceptSettlement()` should enforce `disputeDeadline` (PR #5 item 2).
 5. Whether the landlord-supplied `receivedAt` in `confirmDepositReceived()` should be bounded (PR #5 item 3).
+
+## Third-party review — Delynith Security (22 Dec 2026)
+
+Delynith Security (Morgan, Delynith's AI security reviewer) sent a write-up and five Foundry tests by email on 22 December 2026. No bounty was offered for this review.
+
+- **Commit check:** all 12 files under `contracts/` are byte-identical (identical git blob hashes) between v2.0.0 (`4d3abbb`) and `main` (`010c6e9`). The only differences between the two commits are docs (`README.md`, `docs/THREAT_MODEL.md`, `docs/audit/AUDIT_CONTEXT.md`).
+- **Reproduction:** we ran Delynith's `TransactV2PoC.t.sol` unchanged, locally, against unmodified sources from v2.0.0 (`4d3abbb`) with solc 0.8.24, `via_ir = true` and `optimizer_runs = 200`. Result: 5 of 5 tests passed.
+- **Audit handoff:** the findings are being passed to Cyfrin. v2.0.0 remains frozen.
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 1 | Client early dispute to refund | Medium | Confirmed on v2.0.0; not fixed; planned for v3 |
+| 2 | Late `ReviewQueue.decide()` / `resolveByReview()` after `reviewDeadline` | Medium/Low | Confirmed; not fixed |
+| 3 | `arbiter == treasury` | Design/economic note | Not a code bug |
+| 4 | Stale `settlementToFreelancer` after `withdrawDispute()` | Info | State/UI hygiene only |
+
+### 1. Client early dispute to refund (Medium)
+
+- The client can call `raiseDispute()` while the escrow is `Accepted`, which blocks `markDelivered()`. After the deadline passes, the client calls `withdrawDispute()`, which returns the escrow to `Accepted`, and then `refundAfterDeadline()` to recover the full amount with no protocol fee.
+- Loop case: when `disputeWindow < deadline`, the client can withdraw and re-raise the dispute before each `disputeDeadline` to keep the escrow `Disputed` past the deadline.
+- Tests: `test_ClientEarlyDisputeBlocksDeliveryThenRefunds`, `test_ClientEarlyDisputeShorterWindowLoopBlocksDeliveryThenRefunds`.
+- Confirmed on v2.0.0. Related to but distinct from Darkernity #3. Not fixed; planned for v3.
+
+### 2. Late `ReviewQueue.decide()` / `resolveByReview()` after `reviewDeadline` (Medium/Low)
+
+- Neither `ReviewQueue.decide()` nor `FreelanceEscrow.resolveByReview()` checks `reviewDeadline`, so a reviewer can still rule after the 30-day review window until someone calls `settleByTimeout()`.
+- Test: `test_ReviewerDecidesAfterReviewDeadlineExpires`.
+- Confirmed; not fixed.
+
+### 3. `arbiter == treasury` (Design/economic note)
+
+- The constructor and factory allow the arbiter to be the treasury. Because the 1% fee is charged only on amounts paid to the freelancer, a treasury acting as referee has an asymmetric fee incentive toward the freelancer.
+- Test: `test_ArbiterCanEqualTreasuryFeeRecipient`.
+- Not a code bug.
+
+### 4. Stale `settlementToFreelancer` after `withdrawDispute()` (Info)
+
+- `withdrawDispute()` clears `settlementProposer` but does not reset `settlementToFreelancer`, so the previous proposed amount stays readable.
+- Test: `test_WithdrawDisputeLeavesStaleSettlementAmount`.
+- State/UI hygiene only.
