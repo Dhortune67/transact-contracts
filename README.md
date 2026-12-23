@@ -6,7 +6,7 @@ Agreements (`FreelanceEscrow`, `RentalAgreement`) never hold user funds. Payouts
 
 ## Versions
 
-- **v1** — commit [`04bc57b`](https://github.com/Dhortune67/transact-contracts/commit/04bc57b). This is still the $200 micro-bounty scope. No protocol fee.
+- **v1** — commit [`04bc57b`](https://github.com/Dhortune67/transact-contracts/commit/04bc57b). This was the $200 micro-bounty scope; the bounty is now closed. No protocol fee.
 - **v2** — this commit, tagged [`v2.0.0`](https://github.com/Dhortune67/transact-contracts/releases/tag/v2.0.0). Adds the 1% protocol fee, taken from the freelancer's share, rounded down, with no fee on refunds, immutable per factory. This is the target of the upcoming independent audit. v2 is deployed on the four test networks only. It is not on mainnet and has not been audited.
 
 Fee rules are in [`docs/PROTOCOL_FEE.md`](docs/PROTOCOL_FEE.md).
@@ -50,9 +50,11 @@ slither . --config-file slither.config.json
 
 On this tree, Slither 0.11.6 reported **0 High, 0 unresolved Medium (2 Medium triaged as false positives)**. The triage is in [`docs/SLITHER_TRIAGE.md`](docs/SLITHER_TRIAGE.md).
 
-## Audit / $200 micro-bounty scope
+## Audit / $200 micro-bounty scope (closed)
 
-The $200 micro-bounty is pinned to commit [`04bc57b`](https://github.com/Dhortune67/transact-contracts/commit/04bc57b) (a contracts-only export of monorepo commit [`2cbe796`](https://github.com/Dhortune67/transact/commit/2cbe796)). That commit is v1 and has no protocol fee. **v2 is outside the bounty scope** and is the target of the upcoming independent audit.
+**The $200 micro-bounty is closed.** No new reports are being accepted under it. The goodwill bounties for the findings reported against it have been paid; see "Bounty close-out" below.
+
+The $200 micro-bounty was pinned to commit [`04bc57b`](https://github.com/Dhortune67/transact-contracts/commit/04bc57b) (a contracts-only export of monorepo commit [`2cbe796`](https://github.com/Dhortune67/transact/commit/2cbe796)). That commit is v1 and has no protocol fee. **v2 is outside the bounty scope** and is the target of the upcoming independent audit.
 
 **In scope for the v1 bounty**
 
@@ -64,7 +66,16 @@ The $200 micro-bounty is pinned to commit [`04bc57b`](https://github.com/Dhortun
 
 Please read [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) before reviewing.
 
-A **$200 out-of-pocket micro-bounty** is offered for the first valid **critical** bug in the pull-payment / claimable-withdraw logic or a broken invariant in the test suite, in the v1 bounty commit only. Open a GitHub issue with a PoC, or DM the founder.
+A **$200 out-of-pocket micro-bounty** was offered (now closed) for the first valid **critical** bug in the pull-payment / claimable-withdraw logic or a broken invariant in the test suite, in the v1 bounty commit only. Reports came in as GitHub issues with a PoC, or by DM to the founder.
+
+### Bounty close-out
+
+The $200 v1 micro-bounty on [`04bc57b`](https://github.com/Dhortune67/transact-contracts/commit/04bc57b) closed in December 2026. No report met its strict "critical" criterion. Two reporters were paid $200 goodwill bounties for valid first-reported design findings, and both goodwill bounties are **paid**:
+
+- Darkernity ([Issue #3](https://github.com/Dhortune67/transact-contracts/issues/3), `withdrawDispute` resets the review clock): **paid** 11 Dec 2026, 200 USDC on Base, transaction [0x2887…88ba](https://basescan.org/tx/0x2887ac2c0fad11a7054df3a180599de26cfafda501ac263a62e252fea89688ba).
+- SmartWorker08 ([PR #5](https://github.com/Dhortune67/transact-contracts/pull/5), three items): **paid** 23 Dec 2026, 200 USDC on Base, transaction [0x313f…22c](https://basescan.org/tx/0x313fb7de40637223ebf8ff54fab8c2af1c3cde1b5288290dc8f0a7c204ffa22c). PR #5 stays open and unmerged because the contracts are frozen at v2.0.0 for the independent audit.
+
+All community findings are documented in [`docs/audit/AUDIT_CONTEXT.md`](docs/audit/AUDIT_CONTEXT.md) for the independent audit. The contracts are on testnet only and have not been audited.
 
 ## Networks & tooling
 
