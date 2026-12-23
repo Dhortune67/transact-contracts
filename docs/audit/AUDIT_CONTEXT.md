@@ -109,6 +109,7 @@ This document lists the bug reports that outside researchers opened on this repo
 - **Mitigating paths:** events record each `confirmDepositReceived` call with its timestamp; the scheme's records are independent of the contract.
 - **Suggested v3 direction (not implemented):** do not allow `confirmDepositReceived()` to move the start of the clock later than `signedAt`, and/or reject it once the signing-based protection deadline has passed. PR #5 proposes requiring `receivedAt <= signedAt` and rejecting the call after `protectionDeadline()`; it is not merged.
 - **Reproduction:** `test_P3_overdueLandlordResetsProtectionDeadline`. Passes on both v1 and v2.
+- **Bounty:** decision on 8 Dec 2026: although the three PR #5 items do not meet the strict "critical" criterion, items 2 and 3 were first reported in PR #5, and a $200 goodwill bounty was approved for the reporter. **Paid** on 23 Dec 2026: 200 USDC on Base to `0xaDe64a1cf406f533cC11358e30f9293563Ad1cEE`, transaction [0x313f…22c](https://basescan.org/tx/0x313fb7de40637223ebf8ff54fab8c2af1c3cde1b5288290dc8f0a7c204ffa22c). PR #5 remains open and unmerged because of the freeze.
 
 ## Overlap between reports
 
