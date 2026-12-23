@@ -164,6 +164,7 @@ Delynith Security (Morgan, Delynith's AI security reviewer) sent a write-up and 
 - Loop case: when `disputeWindow < deadline`, the client can withdraw and re-raise the dispute before each `disputeDeadline` to keep the escrow `Disputed` past the deadline.
 - Tests: `test_ClientEarlyDisputeBlocksDeliveryThenRefunds`, `test_ClientEarlyDisputeShorterWindowLoopBlocksDeliveryThenRefunds`.
 - Confirmed on v2.0.0. Related to but distinct from Darkernity #3. Not fixed; planned for v3.
+- Also reported independently and earlier as [Issue #7](https://github.com/Dhortune67/transact-contracts/issues/7) by mmajjd926-netizen on 22 Dec 2026 (05:09 UTC), submitted for the v1 micro-bounty with a Hardhat PoC; reproduced on both 04bc57b and 4d3abbb.
 
 ### 2. Late `ReviewQueue.decide()` / `resolveByReview()` after `reviewDeadline` (Medium/Low)
 
@@ -182,3 +183,18 @@ Delynith Security (Morgan, Delynith's AI security reviewer) sent a write-up and 
 - `withdrawDispute()` clears `settlementProposer` but does not reset `settlementToFreelancer`, so the previous proposed amount stays readable.
 - Test: `test_WithdrawDisputeLeavesStaleSettlementAmount`.
 - State/UI hygiene only.
+
+### Community report: Issue #8, arrears hidden after endAgreement() (Low)
+
+- **Reporter:** mmajjd926-netizen. **Link:** https://github.com/Dhortune67/transact-contracts/issues/8
+- **Reported:** 22 Dec 2026, 05:09 UTC. Not a bounty claim. Reported with a Hardhat PoC (`test/EndInArrears.test.js`).
+- **Claim (reporter's words: low):** `endAgreement()` can be called by either party once the term is over, whether or not the rent was paid. `instalmentsOverdue()` returns 0 for any status other than `Active`, and `payRent()` requires `Active`. A tenant in arrears can therefore end the tenancy, after which the overdue count reads 0 and the missed instalments can no longer be paid through the contract.
+- **Affected code (v2):**
+  - `contracts/RentalAgreement.sol:287-294`: `endAgreement()` requires `Active` and `block.timestamp >= termEnd()`, with no check on payment state.
+  - `contracts/RentalAgreement.sol:278-283`: `instalmentsOverdue()` returns 0 when status is not `Active`.
+  - `contracts/RentalAgreement.sol:261-268`: `payRent()` requires `Active`.
+  - `RentalAgreement.sol` is identical in v1 and v2.
+- **Exists in v1:** yes. **Exists in v2 (4d3abbb):** yes.
+- **Our assessment:** valid, low. Reproduced unchanged on `4d3abbb` and `04bc57b` (1 of 1 test passed on each). No funds move: rent is forwarded to the landlord as it is paid. The effect is on the arrears record and on collecting late rent through the contract. `paymentsMade` stays correct, so unpaid instalments can still be worked out as `numPayments - paymentsMade`. Either party can call `endAgreement()`, so the landlord can also clear the displayed arrears this way.
+- **Duplicate check:** distinct from Darkernity #3 and #4, SmartWorker08 PR #5 items 1 to 3 (item 3 concerns the deposit-protection clock), and Delynith #1 to #4.
+- **Suggested direction (not implemented):** keep counting unpaid instalments in `instalmentsOverdue()` when the status is `Ended`, and consider whether `payRent()` should accept remaining instalments after `Ended`. Any change is planned for a later iteration; v2.0.0 remains frozen.
