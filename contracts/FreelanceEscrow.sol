@@ -378,12 +378,23 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
             if (block.timestamp <= disputeDeadline) revert TooEarly();
             status = Status.TimedOut;
             custodian.payOut(client, amount);
-            reviewCaseId = reviewQueue.open(address(0), 1);
+            // Bookkeeping only: a queue failure (e.g. an escrow deployed
+            // outside the factory, issue #4) must never roll back the
+            // payer's refund. On failure the case id stays 0 (no case).
+            try reviewQueue.open(address(0), 1) returns (uint256 id) {
+                reviewCaseId = id;
+            } catch {
+                reviewCaseId = 0;
+            }
         } else if (status == Status.Escalated) {
             if (block.timestamp <= reviewDeadline) revert TooEarly();
             status = Status.TimedOut;
             custodian.payOut(client, amount);
-            reviewQueue.markTimedOut(reviewCaseId);
+            // Same decoupling: marking the case must not block the refund.
+            // If the mark fails the case stays Open at the queue, but the
+            // escrow is TimedOut, so a late reviewer `decide` reverts in
+            // resolveByReview (BadStatus) — no double-pay path opens up.
+            try reviewQueue.markTimedOut(reviewCaseId) {} catch {}
         } else {
             revert BadStatus();
         }
