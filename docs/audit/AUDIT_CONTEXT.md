@@ -234,3 +234,90 @@ Completeness: `FreelanceEscrow.Status` (L52-64) has 11 values. `Released`, `Refu
 1. In `MockCustodian`, `deposit()` (`MockCustodian.sol` L98-107) calls `onFunded()` in the same transaction, so a failed or late funding reverts the deposit and nothing is held while the escrow is `AwaitingDeposit`.
 2. There is no function that returns from `Escalated` to an earlier state, so escalation is final for the dispute route. `withdrawDispute()` needs `Disputed` (L305).
 3. Summary of states with no neutral exit: `AwaitingDeposit`, `Funded`, `Accepted`, `Delivered` (freelancer-only timeout), `AwaitingSignature`, `Active`. `Disputed` and `Escalated` have a permissionless timeout, subject to Darkernity #4 for escrows deployed outside the factory.
+
+
+## Darkernity second pass: Issue #10 (unsolicited, no bounty)
+
+Darkernity opened [Issue #10](https://github.com/Dhortune67/transact-contracts/issues/10) on 24 December 2026 with a second-pass review write-up and 10 runnable PoC tests. This was an unsolicited review: no bounty payment applies and there is no obligation. Darkernity confirmed that the $200 bounty is closed and that they expect no payment.
+
+- **Reproduction:** we ran Darkernity's `test/audit_pocs.test.js` unchanged against unmodified v2.0.0 (`4d3abbb`) in a throwaway worktree. Result: 10 passing, 0 failing.
+- **Scope change from the PR #9 summary:** Darkernity withdrew their 11th informational claim, which said that `TransactFactory`'s hard-coded `ReviewQueue` contradicted `THREAT_MODEL.md`, and acknowledged that `THREAT_MODEL.md` already notes that replacing the queue is a factory-constructor change. The final count is 10 findings (6 Low, 4 Informational).
+- **Transparency note:** Darkernity corrected earlier draft figures and wording, and noted that two escalation hypotheses on PR #5 items 1 and 2 were tested and rejected.
+
+| Issue #10 ID | Finding | Severity | Status |
+|---|---|---|---|
+| N-01 | Finding 1: `FreelanceEscrow.accept()` callable after `deadline` | Low | Reproduced on v2.0.0; not fixed; planned for a later iteration |
+| N-02 | Finding 2: post-deposit rebasing token bypasses balance-delta checks | Low | Reproduced; docs wording correction only |
+| N-03 | Finding 3: `FreelanceEscrow.protocolFee()` overflows above `type(uint256).max / 100` | Low | Reproduced; low priority |
+| N-04 | Finding 4: `TransactFactory.agreementsOf()` unbounded gas scaling; `AgreementCreated` omits arbiter | Low | Reproduced; planned for a later iteration |
+| N-05 | Finding 9: registry-gated production `ICustodian` reverts in construction-time `openEscrow()` | Informational | Reproduced; production custodian adapter design note |
+| N-06 | Finding 10: `MockCustodian.deposit()` has no funded-once flag | Informational | Reproduced; backstopped by the escrow state machine |
+| N-07 | Finding 5: `RentalAgreement.sign()` callable after `termEnd()` | Low | Reproduced on v2.0.0; not fixed; planned for a later iteration |
+| N-08 | Finding 6: `RentalAgreement.confirmDepositReceived()` callable after `recordPrescribedInfo()` | Low | Reproduced on v2.0.0; not fixed; planned for a later iteration |
+| N-09 | Finding 7: `RentalAgreement.instalmentsOverdue()` off-by-one at exact due timestamp | Informational | Reproduced; planned for a later iteration |
+| N-10 | Finding 8: `ReviewQueue.reviewer` can be a party and self-adjudicate; reviewer absent from `Summary` | Informational | Reproduced; production ReviewQueue / ADR design note |
+
+### N-01: `FreelanceEscrow.accept()` callable after `deadline` (Low, Finding 1)
+
+- `accept()` has no deadline check, so the freelancer can accept after `deadline`. This removes the client's `cancel()` path and unlocks post-deadline dispute and escalation.
+- Reproduced (N-01). Related to PR #5 item 1.
+
+### N-02: post-deposit rebasing token bypasses balance-delta checks (Low, Finding 2)
+
+- A token that rebases after deposit bypasses the `MockCustodian` and `PaymentHelper` balance-delta checks, which can leave a pooled custodian short and lock up the last withdrawer.
+- **Docs wording correction only:** `THREAT_MODEL.md` wording overstates rebasing rejection. The balance-delta checks catch short transfers at deposit time only. Supported assets are standard ERC-20s like USDC. The frozen `THREAT_MODEL.md` is not edited.
+- Reproduced (N-02).
+
+### N-03: `FreelanceEscrow.protocolFee()` overflow (Low, Finding 3)
+
+- `protocolFee()` overflows `uint256` for a gross amount above `type(uint256).max / 100` (about 1.158e75), which blocks the freelancer payout, while the client refund still works.
+- Reproduced (N-03). Low priority.
+
+### N-04: `TransactFactory.agreementsOf()` gas scaling and `AgreementCreated` arbiter omission (Low, Finding 4)
+
+- `agreementsOf()` returns an unbounded array, so gas grows with the list: `agreementsOf(100)` used 583,171 gas and `agreementsOf(200)` used 1,143,685 gas, about 5,605 gas per entry. `AgreementCreated` omits the arbiter.
+- Reproduced (N-04).
+- **Production note:** `AgreementCreated` omits the arbiter, and `agreementsOf()` needs pagination for production.
+
+### N-05: construction-time `openEscrow()` ordering (Informational, Finding 9)
+
+- A registry-gated production `ICustodian` that checks `isAgreement(msg.sender)` or `extcodesize` inside `openEscrow()` reverts, because of the constructor call order.
+- Reproduced (N-05).
+- **Production / mainnet note:** this matters for the constructor ordering of the licensed production custodian adapter.
+
+### N-06: `MockCustodian.deposit()` has no funded-once flag (Informational, Finding 10)
+
+- `deposit()` has no explicit funded-once flag. It is currently backstopped by the escrow state machine.
+- Reproduced (N-06).
+
+### N-07: `RentalAgreement.sign()` callable after `termEnd()` (Low, Finding 5)
+
+- `sign()` has no `termEnd()` check, so the tenant can sign after `termEnd()`. This removes `cancel()` and leaves the tenancy in an overdue deposit-protection state even after `endAgreement()`.
+- Reproduced (N-07).
+
+### N-08: `confirmDepositReceived()` callable after `recordPrescribedInfo()` (Low, Finding 6)
+
+- The landlord can call `confirmDepositReceived()` after `recordPrescribedInfo()`, which retroactively shifts `protectionDeadline()` and invalidates the emitted late flag.
+- Reproduced (N-08). Shares root cause with PR #5 item 3.
+
+### N-09: `instalmentsOverdue()` off-by-one at the exact due timestamp (Informational, Finding 7)
+
+- At the exact due timestamp, `instalmentsOverdue()` and the `payRent()` late flag disagree by one.
+- Reproduced (N-09).
+
+### N-10: reviewer can be a party to the escrow (Informational, Finding 8)
+
+- `ReviewQueue.reviewer` can be the client or the freelancer on a `FreelanceEscrow` and can adjudicate their own escalated dispute. The reviewer is also omitted from `Summary`.
+- Reproduced (N-10).
+- **Production note:** the production `ReviewQueue` / ADR reviewer must not be a party to the escrow, and should appear in `Summary`.
+
+### Overlaps with earlier findings
+
+- N-01 is related to PR #5 item 1.
+- N-08 shares root cause with PR #5 item 3.
+- The remaining items are distinct from Darkernity #3 and #4, Delynith #1 to #4, and Issues #7 and #8.
+
+### Status
+
+- Unsolicited review: no payment, no obligation.
+- v2.0.0 (`4d3abbb`) stays frozen, `contracts/` on `main` stays byte-identical to `4d3abbb`, and PR #9 stays open and unmerged as auditor reference.
