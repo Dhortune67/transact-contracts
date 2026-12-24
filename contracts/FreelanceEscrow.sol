@@ -288,9 +288,16 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     }
 
     /// @notice Either party raises a dispute, freezing release and claim.
+    /// @dev Once the review period has fully run on a delivered job, the
+    ///      freelancer's claim has matured and a dispute can no longer be
+    ///      opened to block it (issue #3). Disputes from `Accepted` (nothing
+    ///      delivered yet, no review clock running) are unaffected.
     function raiseDispute() external {
         if (msg.sender != client && msg.sender != freelancer) revert NotAllowed();
         if (status != Status.Accepted && status != Status.Delivered) revert BadStatus();
+        if (status == Status.Delivered && block.timestamp >= uint256(deliveredAt) + reviewPeriod) {
+            revert TooLate();
+        }
         statusBeforeDispute = status;
         status = Status.Disputed;
         disputedBy = msg.sender;
@@ -301,11 +308,14 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     }
 
     /// @notice The party who raised the dispute can drop it (e.g. sorted out directly).
+    /// @dev Withdrawing a dispute does NOT restart the review clock:
+    ///      `deliveredAt` is set once, at delivery. Resetting it here let the
+    ///      client loop raise/withdraw to push `claimAfterReview` out forever
+    ///      (issue #3).
     function withdrawDispute() external {
         if (status != Status.Disputed) revert BadStatus();
         if (msg.sender != disputedBy) revert NotAllowed();
         status = statusBeforeDispute;
-        if (status == Status.Delivered) deliveredAt = uint64(block.timestamp); // fresh review time
         disputedBy = address(0);
         disputeDeadline = 0;
         settlementProposer = address(0);
