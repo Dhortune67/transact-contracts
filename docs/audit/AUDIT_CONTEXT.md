@@ -63,6 +63,12 @@ This document lists the bug reports that outside researchers opened on this repo
 - **Suggested v3 direction (not implemented):** separate the payout from the queue bookkeeping so a reverting queue call cannot roll back the refund, for example a `try/catch` around the queue call that records a flag or event for later follow-up, as the reporter suggests. Alternatively, make agreements deployed outside the factory unusable with a queue that will reject them.
 - **Reproduction:** `test_I4_reporterPoC_directDeployTimeoutReverts` (reporter's scenario, direct deployment) and `test_I4_factoryPath_timeoutAlwaysPaysPayer` (factory path, timeout pays the payer). Both pass on both v1 and v2.
 
+## Third-party proposed fixes: PR #9, Darkernity #3 and #4 (24 Dec 2026)
+
+- Darkernity opened [PR #9](https://github.com/Dhortune67/transact-contracts/pull/9) on 24 Dec 2026 as an unsolicited, free contribution. It proposes fixes for Darkernity #3 (Finding 1) and Darkernity #4 (Finding 2) in two separate commits, plus an 8-test regression file (`test/DisputeClockRegression.test.js`) and a test-only queue stub.
+- **Reviewed, not merged.** The frozen v2.0.0 (`4d3abbb`) and `contracts/` on `main` are unchanged, and PR #9 is kept open as a reference for the independent auditor.
+- Review summary: the 8 regression tests pass on PR #9; on unpatched `4d3abbb`, the 3 tests that assert the #3 fix and the 2 tests that assert the #4 fix fail, so they reproduce both scenarios. The #3 commit stops `withdrawDispute()` resetting `deliveredAt` and blocks `raiseDispute()` from `Delivered` once the review period has run. The #4 commit wraps both `ReviewQueue` calls in `settleByTimeout()` in try/catch so a reverting queue cannot roll back the payer credit. Either commit applies on its own. Neither fix reopens or worsens Delynith #1 to #4, the PR #5 items or Issue #8; those remain as documented.
+
 ## Finding 3: PR #5, item 1, late dispute by the freelancer blocks the client refund
 
 - **Reporter:** SmartWorker08. **Link:** https://github.com/Dhortune67/transact-contracts/pull/5 (PR description, item 1).
