@@ -288,9 +288,16 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     }
 
     /// @notice Either party raises a dispute, freezing release and claim.
+    /// @dev Once the review period has fully run on a delivered job, the
+    ///      freelancer's claim has matured and a dispute can no longer be
+    ///      opened to block it (issue #3). Disputes from `Accepted` (nothing
+    ///      delivered yet, no review clock running) are unaffected.
     function raiseDispute() external {
         if (msg.sender != client && msg.sender != freelancer) revert NotAllowed();
         if (status != Status.Accepted && status != Status.Delivered) revert BadStatus();
+        if (status == Status.Delivered && block.timestamp >= uint256(deliveredAt) + reviewPeriod) {
+            revert TooLate();
+        }
         statusBeforeDispute = status;
         status = Status.Disputed;
         disputedBy = msg.sender;
@@ -301,11 +308,14 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
     }
 
     /// @notice The party who raised the dispute can drop it (e.g. sorted out directly).
+    /// @dev Withdrawing a dispute does NOT restart the review clock:
+    ///      `deliveredAt` is set once, at delivery. Resetting it here let the
+    ///      client loop raise/withdraw to push `claimAfterReview` out forever
+    ///      (issue #3).
     function withdrawDispute() external {
         if (status != Status.Disputed) revert BadStatus();
         if (msg.sender != disputedBy) revert NotAllowed();
         status = statusBeforeDispute;
-        if (status == Status.Delivered) deliveredAt = uint64(block.timestamp); // fresh review time
         disputedBy = address(0);
         disputeDeadline = 0;
         settlementProposer = address(0);
@@ -368,12 +378,23 @@ contract FreelanceEscrow is ReentrancyGuard, IEscrowController, IReviewable {
             if (block.timestamp <= disputeDeadline) revert TooEarly();
             status = Status.TimedOut;
             custodian.payOut(client, amount);
-            reviewCaseId = reviewQueue.open(address(0), 1);
+            // Bookkeeping only: a queue failure (e.g. an escrow deployed
+            // outside the factory, issue #4) must never roll back the
+            // payer's refund. On failure the case id stays 0 (no case).
+            try reviewQueue.open(address(0), 1) returns (uint256 id) {
+                reviewCaseId = id;
+            } catch {
+                reviewCaseId = 0;
+            }
         } else if (status == Status.Escalated) {
             if (block.timestamp <= reviewDeadline) revert TooEarly();
             status = Status.TimedOut;
             custodian.payOut(client, amount);
-            reviewQueue.markTimedOut(reviewCaseId);
+            // Same decoupling: marking the case must not block the refund.
+            // If the mark fails the case stays Open at the queue, but the
+            // escrow is TimedOut, so a late reviewer `decide` reverts in
+            // resolveByReview (BadStatus) — no double-pay path opens up.
+            try reviewQueue.markTimedOut(reviewCaseId) {} catch {}
         } else {
             revert BadStatus();
         }
